@@ -81,6 +81,14 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
           window.localStorage.removeItem('pdfos_api_url');
         }
       }
+      pendo.identify({
+        visitor: {
+          id: userProfile.email,
+          email: userProfile.email,
+          full_name: cleanName,
+          role: userProfile.role,
+        },
+      });
       toast.success('Settings saved', 'Your profile and workspace preferences are updated.');
       onClose();
     } catch (err: any) {
