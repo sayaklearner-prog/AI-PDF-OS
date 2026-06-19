@@ -16,6 +16,7 @@ import {
   CheckCircle,
   Trash2,
 } from 'lucide-react';
+import { trackPendoEvent } from '../../lib/pendo';
 
 export default function ChatSidebar() {
   const {
@@ -100,9 +101,18 @@ export default function ChatSidebar() {
           body: JSON.stringify({ documentId: currentDocument.id, pages: pagesText }),
         });
 
+        trackPendoEvent("ai_document_ingested", {
+          documentId: currentDocument.id,
+          pageCount: pagesText.length,
+          success: true,
+        });
         if (!cancelled) setIngestedDocId(currentDocument.id);
       } catch (err) {
         console.warn('Background text indexing skipped:', err);
+        trackPendoEvent("ai_document_ingested", {
+          documentId: currentDocument.id,
+          success: false,
+        });
       }
     };
 
@@ -127,6 +137,17 @@ export default function ChatSidebar() {
     setAiGenerating(true);
 
     const lower = userQuery.toLowerCase();
+
+    const pendoQueryType = lower.includes('go to page')
+      ? 'navigation'
+      : lower.includes('signature') && (lower.includes('add') || lower.includes('place') || lower.includes('insert'))
+        ? 'signature_action'
+        : 'chat';
+    trackPendoEvent("ai_chat_query_sent", {
+      documentId: currentDocument?.id,
+      query: userQuery.substring(0, 200),
+      queryType: pendoQueryType,
+    });
 
     // Instant Navigation Command
     if (lower.includes('go to page')) {
@@ -174,7 +195,19 @@ export default function ChatSidebar() {
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         references: data.citations || [],
       });
+      trackPendoEvent("ai_chat_response_received", {
+        documentId: currentDocument?.id,
+        query: userQuery.substring(0, 200),
+        responseLength: data.reply?.length || 0,
+        citationsCount: data.citations?.length || 0,
+        success: true,
+      });
     } catch (error: any) {
+      trackPendoEvent("ai_chat_response_received", {
+        documentId: currentDocument?.id,
+        query: userQuery.substring(0, 200),
+        success: false,
+      });
       addAiMessage(docId, {
         id: `a-${Date.now() + 1}`,
         sender: 'ai',
@@ -212,6 +245,10 @@ export default function ChatSidebar() {
         opacity: 0.3,
       });
     }
+    trackPendoEvent("ai_action_approved", {
+      documentId: currentDocument?.id,
+      actionType: msg.actionPreview?.type,
+    });
     updateAiMessage(docId, msg.id, { actionApplied: true });
     setActiveTab('editor');
     toast.success('Applied to PDF', 'You can drag or delete this item in the editor.');
@@ -271,6 +308,10 @@ export default function ChatSidebar() {
       setIsSpeaking(false);
       setIsPaused(false);
     };
+    trackPendoEvent("ai_podcast_generated", {
+      documentId: currentDocument?.id,
+      documentTitle: currentDocument?.title,
+    });
     window.speechSynthesis.speak(utter);
   };
 

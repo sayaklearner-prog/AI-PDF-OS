@@ -5,6 +5,7 @@ import { apiRequest } from '../../lib/api';
 import { useEditorStore } from '../../store/editorStore';
 import { toast } from '../UI/Toast';
 import { Zap, BookOpen, Check, X } from 'lucide-react';
+import { trackPendoEvent } from '../../lib/pendo';
 
 interface Clause {
   id: string;
@@ -50,8 +51,17 @@ export const ClauseExplorer = ({ documentId }: { documentId: string }) => {
   }, [fetchClauses]);
 
   const handleRewriteAction = async (clauseId: string, action: 'accept' | 'reject') => {
+    const clause = clauses.find((c) => c.id === clauseId);
     try {
       await apiRequest(`/ai/contracts/clauses/${clauseId}/${action}-rewrite`, { method: 'POST' });
+      trackPendoEvent("clause_rewrite_actioned", {
+        clauseId,
+        action,
+        documentId,
+        clauseTitle: clause?.title,
+        riskSeverity: clause?.riskSeverity,
+        riskScore: clause?.riskScore,
+      });
       setClauses((prev) =>
         prev.map((c) =>
           c.id === clauseId

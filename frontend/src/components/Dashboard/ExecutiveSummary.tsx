@@ -6,6 +6,7 @@ import { toast } from '../UI/Toast';
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
 import { Download, AlertTriangle, DollarSign, Bell, PenTool, Loader2 } from 'lucide-react';
+import { trackPendoEvent } from '../../lib/pendo';
 
 export const ExecutiveSummary = ({ documentId }: { documentId: string }) => {
   const [data, setData] = useState<any>(null);
@@ -61,8 +62,17 @@ export const ExecutiveSummary = ({ documentId }: { documentId: string }) => {
 
       const safeType = (data.contractType || 'Document').replace(/[^a-zA-Z0-9_-]/g, '_');
       pdf.save(`Executive_Summary_${safeType}.pdf`);
+      trackPendoEvent("executive_summary_exported", {
+        documentId,
+        contractType: data.contractType || 'Unknown',
+        success: true,
+      });
       toast.success('Summary exported as PDF');
     } catch (err: any) {
+      trackPendoEvent("executive_summary_exported", {
+        documentId,
+        success: false,
+      });
       toast.error('Export failed', err?.message || 'Could not generate PDF report.');
     } finally {
       setExporting(false);

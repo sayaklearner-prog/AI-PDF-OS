@@ -19,6 +19,7 @@ import {
   LogOut,
   Loader2,
 } from 'lucide-react';
+import { trackPendoEvent } from '../../lib/pendo';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -60,6 +61,16 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   }, []);
 
   const handleSave = async () => {
+    const updatedFields: string[] = [];
+    if ((name.trim() || userProfile.name) !== userProfile.name) updatedFields.push('name');
+    if (typeof window !== 'undefined' && apiUrl.trim() !== (window.localStorage.getItem('pdfos_api_url') || '')) {
+      updatedFields.push('apiUrl');
+    }
+    trackPendoEvent("settings_updated", {
+      updatedFields: updatedFields.join(','),
+      role: userProfile.role,
+      hasCustomApiUrl: !!apiUrl.trim(),
+    });
     setSavingProfile(true);
     try {
       const cleanName = name.trim() || userProfile.name;
