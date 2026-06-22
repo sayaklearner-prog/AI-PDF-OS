@@ -10,6 +10,7 @@ import {
   Logger,
   UseGuards,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { AiService } from './ai.service';
 import { ContractPipelineService } from './orchestrator/contract-pipeline.service';
 import { VectorService } from './services/vector.service';
@@ -18,6 +19,8 @@ import { DocumentsService } from '../documents/documents.service';
 import { PrismaService } from '../prisma.service';
 import { AuthGuard } from '../auth/auth.guard';
 import type { AuthenticatedRequest } from '../auth/auth.guard';
+
+declare var pendo: { trackAgent: (eventType: string, metadata: object) => void };
 
 @UseGuards(AuthGuard)
 @Controller('ai')
@@ -117,10 +120,29 @@ export class AiController {
       throw new BadRequestException('Query cannot be empty.');
     }
 
+    const conversationId = documentId;
+
+    pendo.trackAgent("prompt", {
+      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+      conversationId,
+      messageId: randomUUID(),
+      content: query,
+    });
+
     const relevantClauses = await this.vectorService.searchClauses(documentId, query, 5);
 
     if (relevantClauses.length === 0) {
-      return this.aiService.queryDocument(documentId, query);
+      const result = await this.aiService.queryDocument(documentId, query);
+
+      pendo.trackAgent("agent_response", {
+        agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+        conversationId,
+        messageId: randomUUID(),
+        content: result.reply,
+        modelUsed: "gpt-4o",
+      });
+
+      return result;
     }
 
     const context = relevantClauses
@@ -145,6 +167,14 @@ export class AiController {
       page: c.page || 1,
       text: c.title || c.type || c.text.substring(0, 60),
     }));
+
+    pendo.trackAgent("agent_response", {
+      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+      conversationId,
+      messageId: randomUUID(),
+      content: reply,
+      modelUsed: "gpt-4o",
+    });
 
     return { reply, citations };
   }
@@ -174,6 +204,13 @@ export class AiController {
       throw new NotFoundException('Clause not found');
     }
 
+    pendo.trackAgent("user_reaction", {
+      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+      conversationId: clause.contractAnalysis.documentId,
+      messageId: clauseId,
+      content: "positive",
+    });
+
     return this.prisma.clause.update({
       where: { id: clauseId },
       data: {
@@ -192,6 +229,13 @@ export class AiController {
     if (!clause || clause.contractAnalysis.document.ownerId !== req.user.id) {
       throw new NotFoundException('Clause not found');
     }
+
+    pendo.trackAgent("user_reaction", {
+      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+      conversationId: clause.contractAnalysis.documentId,
+      messageId: clauseId,
+      content: "negative",
+    });
 
     return this.prisma.clause.update({
       where: { id: clauseId },
@@ -219,7 +263,25 @@ export class AiController {
     @Body('query') query: string,
   ) {
     await this.documentsService.getDocument(documentId, req.user.id);
-    return this.aiService.queryDocument(documentId, query);
+
+    pendo.trackAgent("prompt", {
+      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+      conversationId: documentId,
+      messageId: randomUUID(),
+      content: query,
+    });
+
+    const result = await this.aiService.queryDocument(documentId, query);
+
+    pendo.trackAgent("agent_response", {
+      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+      conversationId: documentId,
+      messageId: randomUUID(),
+      content: result.reply,
+      modelUsed: "gpt-4o",
+    });
+
+    return result;
   }
 
   @Post('ingest')
