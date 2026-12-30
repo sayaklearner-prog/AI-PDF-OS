@@ -1,34 +1,99 @@
 'use client';
 
-import React, { useEffect } from 'react';
-import { useEditorStore } from '../../store/editorStore';
+import React, { useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
+import { useEditorStore, PDFDocument } from '../../store/editorStore';
+import { apiRequest } from '../../lib/api';
+import { toast } from '../../components/UI/Toast';
 import HomeDashboard from '../../components/Dashboard/HomeDashboard';
 import LeftSidebar from '../../components/Editor/LeftSidebar';
-import WebViewerComponent from '../../components/Editor/WebViewerComponent';
+import PdfViewerEditor from '../../components/Editor/PdfViewerEditor';
 import SettingsModal from '../../components/Dashboard/SettingsModal';
 import WatermarkModal from '../../components/Editor/WatermarkModal';
-import { 
-  FolderOpen, Star, Share2, Shield, Settings, Activity, Sparkles, 
-  Moon, Sun, HelpCircle, Laptop, ArrowRightLeft, Layers, QrCode, FileText 
+import QrStudio from '../../components/QR/QrStudio';
+import PdfToolsSuite from '../../components/Tools/PdfToolsSuite';
+import {
+  FolderOpen,
+  Star,
+  Settings,
+  Shield,
+  QrCode,
+  Wrench,
+  Search,
+  Moon,
+  Sun,
+  Home,
 } from 'lucide-react';
 import { ExecutiveSummary } from '../../components/Dashboard/ExecutiveSummary';
 import { ContractDashboard } from '../../components/Dashboard/ContractDashboard';
 import { ClauseExplorer } from '../../components/Dashboard/ClauseExplorer';
 import { ContractComparison } from '../../components/Dashboard/ContractComparison';
 
-export default function RootPage() {
-  const { 
-    currentDocument, 
+export default function DashboardPage() {
+  const {
+    currentDocument,
     activeTab,
-    setActiveTab,
+    dashboardView,
+    setDashboardView,
+    searchQuery,
+    setSearchQuery,
+    setDocumentsList,
+    setIsLoadingDocs,
     showSettings,
     setShowSettings,
-    userProfile
+    userProfile,
+    setUserProfile,
+    darkMode,
+    setDarkMode,
+    toggleDarkMode,
   } = useEditorStore();
 
-  // Enforce Dark Mode permanently for premium AI visual design
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Hydrate theme & profile from localStorage
   useEffect(() => {
-    document.documentElement.classList.add('dark');
+    const savedTheme = window.localStorage.getItem('pdfos_theme');
+    if (savedTheme === 'light') setDarkMode(false);
+    else setDarkMode(true);
+
+    try {
+      const savedProfile = window.localStorage.getItem('pdfos_profile');
+      if (savedProfile) setUserProfile(JSON.parse(savedProfile));
+    } catch {
+      // ignore
+    }
+  }, [setDarkMode, setUserProfile]);
+
+  const fetchDocuments = useCallback(async (silent = false) => {
+    if (!silent) setIsLoadingDocs(true);
+    try {
+      const docs = await apiRequest<PDFDocument[]>('/documents');
+      setDocumentsList(docs);
+    } catch (err: any) {
+      if (!silent) {
+        toast.warning('Backend offline', 'Could not fetch workspace documents. Check that the backend server is running.');
+      }
+    } finally {
+      if (!silent) setIsLoadingDocs(false);
+    }
+  }, [setDocumentsList, setIsLoadingDocs]);
+
+  useEffect(() => {
+    fetchDocuments(false);
+    const id = setInterval(() => fetchDocuments(true), 15000);
+    return () => clearInterval(id);
+  }, [fetchDocuments]);
+
+  // ⌘K / Ctrl+K focuses search bar
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   // Monitor inbound QR scan events
@@ -37,166 +102,174 @@ export default function RootPage() {
     const urlParams = new URLSearchParams(window.location.search);
     const qrToken = urlParams.get('qr');
     if (qrToken) {
-      // Clear parameter from URL cleanly
-      const newUrl = window.location.pathname;
-      window.history.replaceState({}, document.title, newUrl);
-
-      const logScan = async () => {
-        try {
-          const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/qr/scan`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              token: qrToken,
-              device: 'Web Browser',
-              location: 'San Francisco',
-              country: 'US'
-            })
-          });
-          if (res.ok) {
-            alert(`🔗 Dynamic QR Code Scan Registered!\n\nToken: ${qrToken}\nRedirected to local workspace dashboard successfully.`);
-          }
-        } catch (err) {
-          console.warn("Failed to log scan to NestJS backend", err);
-        }
-      };
-      logScan();
+      window.history.replaceState({}, document.title, window.location.pathname);
+      apiRequest('/qr/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: qrToken }),
+      })
+        .then(() => {
+          toast.success('QR Scan Registered', `Token ${qrToken} logged.`);
+        })
+        .catch(() => {});
     }
   }, []);
 
+  const navItems: { id: 'documents' | 'starred' | 'qr' | 'tools'; label: string; icon: React.ReactNode; accent?: string }[] = [
+    { id: 'documents', label: 'Documents', icon: <FolderOpen size={16} /> },
+    { id: 'starred', label: 'Starred Files', icon: <Star size={16} /> },
+    { id: 'qr', label: 'PDF to QR Studio', icon: <QrCode size={16} /> },
+    { id: 'tools', label: 'PDF Toolkit', icon: <Wrench size={16} /> },
+  ];
+
+  const initials = (userProfile.name || 'U')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((n) => n[0]?.toUpperCase())
+    .join('');
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
-      {/* 1. Global Side Navigation Bar (Linear / Arc Browser Aesthetic) - Dashboard Mode Only */}
+      {/* Global Sidebar (Dashboard Mode Only) */}
       {!currentDocument && (
-        <div className="w-64 border-r border-white/5 flex flex-col h-full bg-black/20 backdrop-blur-xl select-none text-sm z-50 shadow-2xl">
-          {/* Logo & Platform Title */}
-          <div className="p-5 border-b border-white/5 flex items-center justify-between">
-            <span className="font-black text-lg tracking-tight text-white flex items-center gap-2">
-              <span className="w-7 h-7 rounded bg-gradient-to-tr from-purple-600 to-cyan-500 text-white flex items-center justify-center font-black text-sm shadow-lg shadow-purple-500/20">P</span>
+        <aside className="w-64 shrink-0 border-r border-border flex flex-col h-full bg-white/80 dark:bg-[#0b0f19]/90 backdrop-blur-xl select-none text-sm z-40">
+          <div className="p-5 border-b border-border flex items-center justify-between">
+            <Link href="/" className="font-black text-lg tracking-tight text-foreground flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-cyan-500 text-white flex items-center justify-center font-black text-sm shadow-lg shadow-indigo-500/25">
+                P
+              </span>
               PDF OS
-            </span>
-            <span className="text-[10px] bg-white/10 font-bold px-2 py-1 rounded-md text-gray-400 border border-white/5">
+            </Link>
+            <span className="text-[10px] bg-secondary font-bold px-2 py-0.5 rounded-md text-muted-foreground border border-border">
               v2.0
             </span>
           </div>
 
-          {/* Navigation Links */}
-          <div className="flex-1 p-4 space-y-1.5">
-            <button className="w-full text-left py-2 px-3 rounded-xl font-semibold text-white bg-white/10 border border-white/5 flex items-center gap-3 shadow-inner">
-              <FolderOpen size={16} className="text-purple-400" /> Documents
-            </button>
-            <button className="w-full text-left py-2 px-3 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 flex items-center gap-3 transition-colors">
-              <Star size={16} /> Starred Files
-            </button>
-            <button className="w-full text-left py-2 px-3 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 flex items-center gap-3 transition-colors">
-              <Share2 size={16} /> Shared Workspace
-            </button>
-            
-            <span className="block h-px bg-white/5 my-4 mx-2" />
-            
-            <span className="px-3 text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-2">
-              Modules
+          <div className="flex-1 p-3.5 space-y-1">
+            <span className="px-3 text-[10px] font-bold text-muted-foreground uppercase tracking-widest block mb-2 mt-1">
+              Workspace
             </span>
-            <button 
-              onClick={() => alert("Please open or upload a document to manage its QR Campaign.")}
-              className="w-full text-left py-2 px-3 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 flex items-center gap-3 transition-colors"
-            >
-              <QrCode size={16} /> QR Campaigns
-            </button>
-            <button 
-              onClick={() => alert("Please open a document to manipulate pages.")}
-              className="w-full text-left py-2 px-3 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 flex items-center gap-3 transition-colors"
-            >
-              <Layers size={16} /> Page Manipulation
-            </button>
-            <button 
-              onClick={() => alert("Please open a document to use the converter suite.")}
-              className="w-full text-left py-2 px-3 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 flex items-center gap-3 transition-colors"
-            >
-              <ArrowRightLeft size={16} /> PDF Converter
-            </button>
+            {navItems.map((item) => {
+              const active = dashboardView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setDashboardView(item.id)}
+                  className={`w-full text-left py-2.5 px-3 rounded-xl font-semibold flex items-center gap-3 transition-all ${
+                    active
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-secondary/80 dark:hover:bg-white/5'
+                  }`}
+                >
+                  {item.icon}
+                  {item.label}
+                </button>
+              );
+            })}
 
-            <span className="block h-px bg-white/5 my-4 mx-2" />
+            <div className="h-px bg-border my-4 mx-2" />
 
-            <button 
+            <button
               onClick={() => setShowSettings(true)}
-              className="w-full text-left py-2 px-3 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 flex items-center gap-3 transition-colors"
+              className="w-full text-left py-2.5 px-3 rounded-xl font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/80 dark:hover:bg-white/5 flex items-center gap-3 transition-colors"
             >
-              <Settings size={16} /> Settings & Config
+              <Settings size={16} /> Settings & Status
             </button>
+            <Link
+              href="/"
+              className="w-full text-left py-2.5 px-3 rounded-xl font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/80 dark:hover:bg-white/5 flex items-center gap-3 transition-colors"
+            >
+              <Home size={16} /> Landing Page
+            </Link>
           </div>
 
-          {/* User profile section */}
-          <div className="p-4 border-t border-white/5 bg-black/20 flex items-center justify-between">
-            <div 
+          <div className="p-3.5 border-t border-border bg-secondary/20 dark:bg-black/20">
+            <button
               onClick={() => setShowSettings(true)}
-              className="flex items-center gap-3 cursor-pointer hover:bg-white/5 p-2 rounded-xl transition-colors w-full"
+              className="flex items-center gap-3 hover:bg-secondary/70 dark:hover:bg-white/5 p-2 rounded-xl transition-colors w-full text-left"
             >
-              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-purple-500 to-indigo-500 text-white flex items-center justify-center font-bold text-xs shadow-md">
-                {userProfile.name.split(' ').map((n: string) => n[0]).join('')}
+              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-500 to-purple-500 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                {initials}
               </div>
               <div className="flex flex-col flex-1 overflow-hidden">
-                <span className="font-bold text-white text-xs truncate">{userProfile.name}</span>
-                <span className="text-[10px] text-cyan-400 font-medium truncate">{userProfile.role}</span>
+                <span className="font-bold text-foreground text-xs truncate">{userProfile.name}</span>
+                <span className="text-[10px] text-indigo-500 dark:text-cyan-400 font-medium truncate">{userProfile.role}</span>
               </div>
-            </div>
+            </button>
           </div>
-        </div>
+        </aside>
       )}
 
-      {/* 2. Main Work Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
         {currentDocument ? (
-          /* Editor Layout Mode using Apryse WebViewer */
-          <div className="flex-1 flex flex-col h-full overflow-hidden">
-            {/* The LeftSidebar will contain our custom AI and QR tools. WebViewer contains its own UI tools. */}
-            <div className="flex-1 flex overflow-hidden">
-              <LeftSidebar />
-              {activeTab === 'summary' ? (
-                <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-gray-900 p-8 flex flex-col gap-6">
-                  <ContractDashboard documentId={currentDocument.id} />
-                  <ExecutiveSummary documentId={currentDocument.id} />
-                  <ClauseExplorer documentId={currentDocument.id} />
-                </div>
-              ) : activeTab === 'compare' ? (
-                <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-gray-900 p-8">
-                  <ContractComparison />
-                </div>
-              ) : (
-                <WebViewerComponent />
-              )}
-            </div>
+          <div className="flex-1 flex overflow-hidden min-h-0">
+            <LeftSidebar />
+            {activeTab === 'summary' ? (
+              <div className="flex-1 overflow-y-auto bg-background p-6 md:p-8 flex flex-col gap-6">
+                <ContractDashboard documentId={currentDocument.id} />
+                <ExecutiveSummary documentId={currentDocument.id} />
+                <ClauseExplorer documentId={currentDocument.id} />
+              </div>
+            ) : activeTab === 'compare' ? (
+              <div className="flex-1 overflow-y-auto bg-background p-6 md:p-8">
+                <ContractComparison />
+              </div>
+            ) : (
+              <PdfViewerEditor />
+            )}
           </div>
         ) : (
-          /* Dashboard Layout Mode */
           <div className="flex-1 flex flex-col h-full overflow-hidden">
-            {/* Dashboard top header */}
-            <div className="h-16 border-b border-white/5 bg-black/10 backdrop-blur-md px-8 flex items-center justify-between z-40">
-              <div className="flex items-center gap-2 bg-white/5 border border-white/10 px-3 py-1.5 rounded-lg max-w-sm w-80 shadow-inner">
-                <span className="text-xs text-gray-500 font-mono font-bold">⌘K</span>
+            {/* Top Header */}
+            <header className="h-16 shrink-0 border-b border-border bg-white/70 dark:bg-[#0c101a]/70 backdrop-blur-md px-6 flex items-center justify-between gap-4 z-30">
+              <div className="flex items-center gap-2 bg-secondary/70 dark:bg-white/5 border border-border px-3 py-2 rounded-xl max-w-md w-full">
+                <Search size={14} className="text-muted-foreground shrink-0" />
                 <input
+                  ref={searchInputRef}
                   type="text"
-                  placeholder="Ask AI or search documents..."
-                  className="bg-transparent border-none text-sm text-white focus:outline-none placeholder-gray-500 w-full ml-2"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    if (dashboardView === 'qr' || dashboardView === 'tools') {
+                      setDashboardView('documents');
+                    }
+                  }}
+                  placeholder="Search documents..."
+                  className="bg-transparent border-none text-xs text-foreground focus:outline-none placeholder:text-muted-foreground w-full"
                 />
+                <span className="text-[10px] text-muted-foreground font-mono font-bold px-1.5 py-0.5 rounded bg-background border border-border shrink-0">
+                  ⌘K
+                </span>
               </div>
 
-              <div className="flex items-center gap-4">
-                <span className="text-xs text-emerald-400 font-bold flex items-center gap-1.5 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
-                  <Shield size={14} className="fill-emerald-400/20" /> E2E Encrypted
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span className="hidden sm:flex text-[11px] text-emerald-600 dark:text-emerald-400 font-bold items-center gap-1.5 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
+                  <Shield size={13} /> Local & Cloud Ready
                 </span>
-                
-                <button className="p-2 rounded-full hover:bg-white/10 text-gray-400 transition-colors">
-                  <HelpCircle size={18} />
+                <button
+                  onClick={toggleDarkMode}
+                  className="p-2 rounded-xl border border-border bg-card hover:bg-secondary text-foreground transition-colors"
+                  title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                >
+                  {darkMode ? <Sun size={16} /> : <Moon size={16} />}
                 </button>
               </div>
-            </div>
+            </header>
 
-            {/* Dashboard grid panel */}
-            <HomeDashboard />
+            {dashboardView === 'qr' && <QrStudio onRefreshDocs={() => fetchDocuments(true)} />}
+            {dashboardView === 'tools' && <PdfToolsSuite />}
+            {(dashboardView === 'documents' || dashboardView === 'starred') && (
+              <HomeDashboard
+                filterStarred={dashboardView === 'starred'}
+                onRefresh={() => fetchDocuments(true)}
+              />
+            )}
           </div>
         )}
       </div>
+
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       <WatermarkModal />
     </div>

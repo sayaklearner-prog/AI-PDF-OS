@@ -1,48 +1,118 @@
-import React, { useState, useEffect } from 'react';
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
 import { useEditorStore } from '../../store/editorStore';
-import { Sparkles, QrCode, Smartphone, Zap, RefreshCw, FileText, ArrowRightLeft, Bot, Edit3 } from 'lucide-react';
+import { getApiUrl, apiRequest, copyToClipboard, triggerBlobDownload } from '../../lib/api';
+import { toast } from '../UI/Toast';
+import {
+  QrCode,
+  Zap,
+  RefreshCw,
+  FileText,
+  ArrowRightLeft,
+  Bot,
+  ArrowLeft,
+  FileEdit,
+  Download,
+  Copy,
+  ExternalLink,
+  Stamp,
+  Check,
+  Sparkles,
+} from 'lucide-react';
 import ChatSidebar from '../AI/ChatSidebar';
 import SidebarSummary from '../Dashboard/SidebarSummary';
 import { motion } from 'framer-motion';
 
 export default function LeftSidebar() {
-  const { 
+  const {
     currentDocument,
+    setCurrentDocument,
     activeTab,
     setActiveTab,
     qrConfig,
     setQrConfig,
-    qrScansData,
-    setQrScansData
+    setActiveTool,
   } = useEditorStore();
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const publishDocumentToQr = async () => {
-    if (!currentDocument || !currentDocument.fileData) return;
-    setIsGenerating(true);
+  const loadExistingQr = useCallback(async () => {
+    if (!currentDocument) return;
     try {
-      const blob = new Blob([currentDocument.fileData.slice(0)], { type: 'application/pdf' });
-      const formData = new FormData();
-      formData.append('files', blob, currentDocument.title);
-
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/documents/publish`, {
-        method: 'POST',
-        body: formData
-      });
-
-      if (!response.ok) throw new Error('Backend publish failed');
-
-      const data = await response.json();
-      if (data.qrCodeDataUrl) {
+      const campaigns = await apiRequest<any[]>('/qr');
+      const match = campaigns.find((c) => c.documentId === currentDocument.id);
+      if (match) {
         setQrConfig({
-          qrToken: data.token,
-          qrCodeDataUrl: data.qrCodeDataUrl,
-          redirectUrl: data.redirectUrl
+          qrToken: match.token,
+          qrCodeDataUrl: match.qrCodeDataUrl,
+          redirectUrl: match.scanUrl,
+          label: match.label,
+          scanCount: match.scanCount,
+          isActive: match.isActive,
+          hasPassword: match.hasPassword,
+          expiresAt: match.expiresAt,
         });
       }
-    } catch (error) {
-      console.error("Failed to publish document to QR", error);
+    } catch {
+      // silent
+    }
+  }, [currentDocument?.id, setQrConfig]);
+
+  useEffect(() => {
+    loadExistingQr();
+  }, [loadExistingQr]);
+
+  const publishDocumentToQr = async () => {
+    if (!currentDocument) return;
+    setIsGenerating(true);
+    setErrorMsg(null);
+    try {
+      let data: any;
+      if (currentDocument.fileData && currentDocument.fileData.byteLength > 0) {
+        const blob = new Blob([currentDocument.fileData.slice(0)], { type: 'application/pdf' });
+        const formData = new FormData();
+        formData.append('files', blob, currentDocument.title);
+        formData.append('docId', currentDocument.id);
+        formData.append('label', currentDocument.title.replace(/\.pdf$/i, ''));
+
+        data = await apiRequest('/documents/publish', {
+          method: 'POST',
+          body: formData,
+        });
+      } else {
+        const campaign = await apiRequest('/qr/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            documentId: currentDocument.id,
+            label: currentDocument.title.replace(/\.pdf$/i, ''),
+          }),
+        });
+        data = {
+          token: campaign.token,
+          qrCodeDataUrl: campaign.qrCodeDataUrl,
+          redirectUrl: campaign.scanUrl,
+          label: campaign.label,
+          campaign,
+        };
+      }
+
+      setQrConfig({
+        qrToken: data.token,
+        qrCodeDataUrl: data.qrCodeDataUrl,
+        redirectUrl: data.redirectUrl || data.scanUrl,
+        label: data.label || currentDocument.title,
+        scanCount: data.campaign?.scanCount ?? 0,
+        isActive: true,
+      });
+      toast.success('QR code generated!', 'Your PDF now has a live scannable link.');
+    } catch (error: any) {
+      const msg = error?.message || 'Failed to publish document to QR.';
+      setErrorMsg(msg);
+      toast.error('QR generation failed', msg);
     } finally {
       setIsGenerating(false);
     }
@@ -50,131 +120,212 @@ export default function LeftSidebar() {
 
   useEffect(() => {
     if (!qrConfig.qrToken) return;
-
     const fetchStats = async () => {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/qr/stats/${qrConfig.qrToken}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.scans) setQrScansData(data.scans);
-      } catch (err) {
-        console.warn("Failed to fetch live stats", err);
+        const data = await apiRequest<any>(`/qr/stats/${qrConfig.qrToken}`);
+        if (data?.exists) {
+          setQrConfig({
+            scanCount: data.scanCount ?? 0,
+            isActive: data.isActive ?? true,
+            redirectUrl: data.scanUrl || qrConfig.redirectUrl,
+          });
+        }
+      } catch {
+        // ignore
       }
     };
-
     fetchStats();
-    const interval = setInterval(fetchStats, 3000);
+    const interval = setInterval(fetchStats, 4000);
     return () => clearInterval(interval);
-  }, [qrConfig.qrToken, setQrScansData]);
+  }, [qrConfig.qrToken]);
 
-  const tabsList: { tab: 'ai' | 'qr' | 'summary' | 'compare'; label: string; icon: React.ReactNode }[] = [
-    { tab: 'summary', label: 'Summary', icon: <FileText size={18} /> },
+  const handleDownloadQr = async (format: 'png' | 'svg') => {
+    if (!qrConfig.qrToken) return;
+    try {
+      const res = await fetch(`${getApiUrl()}/qr/${qrConfig.qrToken}/image?format=${format}&size=1024`);
+      if (!res.ok) throw new Error('Download failed');
+      const blob = await res.blob();
+      const safeName = (currentDocument?.title || 'document').replace(/\.pdf$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+      triggerBlobDownload(blob, `${safeName}_qr.${format}`);
+    } catch (err: any) {
+      toast.error('Download failed', err?.message);
+    }
+  };
+
+  const tabsList: { tab: 'editor' | 'ai' | 'summary' | 'compare' | 'qr'; label: string; icon: React.ReactNode }[] = [
+    { tab: 'editor', label: 'Edit', icon: <FileEdit size={18} /> },
     { tab: 'ai', label: 'Copilot', icon: <Bot size={18} /> },
+    { tab: 'summary', label: 'Summary', icon: <FileText size={18} /> },
     { tab: 'compare', label: 'Compare', icon: <ArrowRightLeft size={18} /> },
-    { tab: 'qr', label: 'Campaign', icon: <QrCode size={18} /> },
+    { tab: 'qr', label: 'QR', icon: <QrCode size={18} /> },
   ];
 
-  useEffect(() => {
-    if (activeTab !== 'ai' && activeTab !== 'qr' && activeTab !== 'summary' && activeTab !== 'compare') {
-      setActiveTab('ai');
-    }
-  }, [activeTab, setActiveTab]);
+  const showDrawer = activeTab === 'ai' || activeTab === 'summary' || activeTab === 'qr';
 
   return (
-    <div className="flex h-full select-none text-xs border-r border-white/5 bg-black/40 backdrop-blur-xl z-20 shadow-2xl relative">
-      
-      {/* Sidebar Navigation Icons */}
-      <div className="w-20 border-r border-white/5 bg-[#0b0f19]/80 flex flex-col gap-3 p-3 items-center z-10 py-6">
-        <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-purple-600 to-cyan-500 mb-6 flex items-center justify-center shadow-lg shadow-purple-500/20">
-          <Sparkles size={24} className="text-white" />
-        </div>
-        
+    <div className="flex h-full select-none text-xs border-r border-border bg-white/80 dark:bg-[#0b0f19]/90 backdrop-blur-xl z-20 shrink-0">
+      {/* Narrow Icon Rail */}
+      <div className="w-[72px] border-r border-border bg-slate-50/90 dark:bg-[#080b13] flex flex-col gap-2 p-2.5 items-center py-4">
+        <button
+          onClick={() => setCurrentDocument(null)}
+          className="w-11 h-11 rounded-xl bg-secondary hover:bg-indigo-600 hover:text-white text-muted-foreground mb-2 flex items-center justify-center transition-colors"
+          title="Back to Dashboard"
+        >
+          <ArrowLeft size={18} />
+        </button>
+
+        <div className="w-8 h-px bg-border mb-1" />
+
         {tabsList.map((t) => {
           const isActive = activeTab === t.tab;
           return (
             <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.96 }}
               key={t.tab}
               onClick={() => setActiveTab(t.tab)}
-              className={`w-full aspect-square rounded-2xl transition-all flex flex-col items-center justify-center gap-1.5 relative group ${
-                isActive 
-                  ? 'text-white bg-white/10 shadow-inner border border-white/10' 
-                  : 'text-gray-500 hover:text-white hover:bg-white/5'
+              className={`w-full py-2.5 rounded-xl transition-all flex flex-col items-center justify-center gap-1 relative ${
+                isActive
+                  ? 'text-indigo-600 dark:text-white bg-indigo-500/15 dark:bg-white/10 border border-indigo-500/30 dark:border-white/10'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-secondary/70 dark:hover:bg-white/5'
               }`}
               title={t.label}
             >
-              {isActive && <motion.div layoutId="activeTabIndicator" className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-cyan-400 rounded-r-full shadow-[0_0_10px_#06B6D4]" />}
+              {isActive && (
+                <motion.div
+                  layoutId="editorTabIndicator"
+                  className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-indigo-500 rounded-r-full"
+                />
+              )}
               {t.icon}
-              <span className="text-[10px] font-semibold tracking-wider uppercase">{t.label}</span>
+              <span className="text-[9.5px] font-bold tracking-wide uppercase">{t.label}</span>
             </motion.button>
           );
         })}
+
+        <div className="mt-auto w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-md">
+          <Sparkles size={16} />
+        </div>
       </div>
 
-      {/* Main Tab Panel Viewport */}
-      <div className="w-80 flex flex-col overflow-y-auto bg-transparent relative">
-        
-        {/* Subtle inner shadow overlay */}
-        <div className="absolute inset-0 pointer-events-none shadow-[inset_20px_0_40px_rgba(0,0,0,0.3)] z-0" />
-        
-        <div className="relative z-10 h-full flex flex-col">
+      {/* Expandable Context Drawer */}
+      {showDrawer && (
+        <div className="w-80 flex flex-col overflow-hidden bg-transparent">
           {activeTab === 'ai' && <ChatSidebar />}
 
           {activeTab === 'summary' && currentDocument && (
-            <SidebarSummary documentId={currentDocument.id} />
-          )}
-
-          {activeTab === 'compare' && currentDocument && (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-gray-500">
-              <ArrowRightLeft size={48} className="mb-4 text-cyan-500/30" />
-              <p className="text-sm font-medium">Contract Comparison Tool is active in the main viewport.</p>
+            <div className="flex-1 overflow-y-auto">
+              <SidebarSummary documentId={currentDocument.id} />
             </div>
           )}
 
           {activeTab === 'qr' && (
-            <div className="p-6 space-y-6">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2 uppercase tracking-widest">
-                <QrCode size={16} className="text-purple-400" />
-                Live Campaign
-              </h3>
-              
-              <div className="bg-white/5 p-6 rounded-2xl border border-white/10 flex flex-col items-center justify-center space-y-4 backdrop-blur-md">
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <div>
+                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                  <QrCode size={16} className="text-indigo-500" />
+                  Document QR Code
+                </h3>
+                <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                  {currentDocument?.title}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-border bg-secondary/30 dark:bg-white/5 p-5 flex flex-col items-center space-y-4">
                 {qrConfig.qrCodeDataUrl ? (
                   <>
-                    <div className="bg-white p-3 rounded-xl shadow-lg shadow-purple-500/20">
-                      <img src={qrConfig.qrCodeDataUrl} alt="Document QR Code" className="w-32 h-32 object-contain" />
+                    <div className="bg-white p-3 rounded-xl shadow-lg border border-slate-200">
+                      <img src={qrConfig.qrCodeDataUrl} alt="Document QR Code" className="w-40 h-40 object-contain" />
                     </div>
-                    <div className="text-center space-y-1">
-                      <p className="font-bold text-white text-sm">Campaign Active</p>
-                      <p className="text-[11px] text-gray-400">Scan to stream document securely.</p>
+
+                    <div className="w-full grid grid-cols-2 gap-2.5">
+                      <div className="bg-card p-3 rounded-xl border border-border text-center">
+                        <span className="text-[10px] text-muted-foreground uppercase font-bold">Total Scans</span>
+                        <div className="text-2xl font-black text-indigo-500 dark:text-cyan-400 mt-0.5">
+                          {qrConfig.scanCount}
+                        </div>
+                      </div>
+                      <div className="bg-card p-3 rounded-xl border border-border flex flex-col items-center justify-center">
+                        <span className="text-[10px] text-muted-foreground uppercase font-bold mb-1">Status</span>
+                        <span className={`text-xs font-bold flex items-center gap-1 ${qrConfig.isActive ? 'text-emerald-500' : 'text-amber-500'}`}>
+                          <Zap size={12} className={qrConfig.isActive ? 'fill-emerald-500' : ''} />
+                          {qrConfig.isActive ? 'LIVE' : 'PAUSED'}
+                        </span>
+                      </div>
                     </div>
-                    <div className="w-full grid grid-cols-2 gap-3 mt-2">
-                      <div className="bg-black/40 p-3 rounded-xl border border-white/5 flex flex-col items-center">
-                        <span className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Scans</span>
-                        <span className="text-2xl font-black text-cyan-400">{qrScansData.length}</span>
+
+                    <div className="w-full space-y-2">
+                      <button
+                        onClick={async () => {
+                          const ok = await copyToClipboard(qrConfig.redirectUrl);
+                          if (ok) {
+                            setCopied(true);
+                            toast.success('QR link copied');
+                            setTimeout(() => setCopied(false), 1600);
+                          }
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        {copied ? <Check size={13} /> : <Copy size={13} />}
+                        {copied ? 'Copied Link!' : 'Copy Shareable Link'}
+                      </button>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => handleDownloadQr('png')}
+                          className="py-2 rounded-xl border border-border bg-card hover:bg-secondary text-foreground font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Download size={12} /> PNG
+                        </button>
+                        <button
+                          onClick={() => handleDownloadQr('svg')}
+                          className="py-2 rounded-xl border border-border bg-card hover:bg-secondary text-foreground font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Download size={12} /> SVG
+                        </button>
                       </div>
-                      <div className="bg-black/40 p-3 rounded-xl border border-white/5 flex flex-col items-center justify-center">
-                        <span className="text-[10px] text-gray-500 uppercase font-bold tracking-wider mb-2">Status</span>
-                        <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5"><Zap size={12} className="fill-emerald-400" /> LIVE</span>
-                      </div>
+
+                      <button
+                        onClick={() => {
+                          setActiveTool('qr');
+                          setActiveTab('editor');
+                          toast.info('Click on the PDF page', 'Drop your QR stamp wherever you want.');
+                        }}
+                        className="w-full py-2 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-600 dark:text-purple-300 hover:bg-purple-500/25 font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <Stamp size={13} /> Stamp onto PDF Page
+                      </button>
+
+                      <a
+                        href={qrConfig.redirectUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2 rounded-xl border border-border hover:bg-secondary text-foreground font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <ExternalLink size={12} /> Open Live Viewer
+                      </a>
                     </div>
                   </>
                 ) : (
                   <>
-                    <div className="w-24 h-24 bg-black/40 rounded-2xl border border-white/5 flex items-center justify-center shadow-inner">
-                      <Smartphone size={32} className="text-gray-600" />
+                    <div className="w-20 h-20 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+                      <QrCode size={36} />
                     </div>
-                    <p className="text-center text-xs text-gray-400 font-medium leading-relaxed px-2">
-                      Publish to cloud to generate a secure streaming QR Code.
+                    <p className="text-center text-xs text-muted-foreground leading-relaxed">
+                      Create a dynamic, scannable QR code linked to this PDF with live scan tracking.
                     </p>
-                    <button 
+                    {errorMsg && (
+                      <div className="w-full p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 text-[11px]">
+                        {errorMsg}
+                      </div>
+                    )}
+                    <button
                       onClick={publishDocumentToQr}
                       disabled={isGenerating}
-                      className="w-full mt-4 bg-gradient-to-r from-purple-600 to-indigo-600 text-white py-3 rounded-xl font-bold shadow-lg shadow-purple-500/20 hover:shadow-purple-500/40 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold shadow-lg flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                      {isGenerating ? <RefreshCw size={16} className="animate-spin" /> : <Zap size={16} />}
-                      {isGenerating ? 'Publishing...' : 'Publish to Edge'}
+                      {isGenerating ? <RefreshCw size={14} className="animate-spin" /> : <Zap size={14} />}
+                      {isGenerating ? 'Generating...' : 'Generate Live QR'}
                     </button>
                   </>
                 )}
@@ -182,7 +333,7 @@ export default function LeftSidebar() {
             </div>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

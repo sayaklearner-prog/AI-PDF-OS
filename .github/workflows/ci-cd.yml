@@ -1,0 +1,37 @@
+name: PDF OS CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  audit-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js v20
+        uses: actions/setup-node@v3
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Frontend Packages & Test Build
+        run: |
+          cd frontend
+          npm ci
+          npm run lint
+          npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+      - name: Install Backend Packages, Generate Schema & Test Build
+        run: |
+          cd backend
+          npm ci
+          npx prisma generate
+          npm run lint
+          npm run build

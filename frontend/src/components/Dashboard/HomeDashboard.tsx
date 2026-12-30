@@ -1,266 +1,418 @@
+'use client';
+
 import React, { useState, useEffect } from 'react';
 import { useEditorStore, PDFDocument } from '../../store/editorStore';
+import { apiRequest } from '../../lib/api';
+import { toast } from '../UI/Toast';
 import { motion } from 'framer-motion';
-import { 
-  FileText, Star, Trash2, Upload, Sparkles, Folder, Zap, BrainCircuit, ShieldAlert, ArrowRightLeft, Target, Bot, CheckCircle2
+import {
+  FileText,
+  Star,
+  Trash2,
+  Upload,
+  Sparkles,
+  Folder,
+  ShieldAlert,
+  ArrowRightLeft,
+  Bot,
+  QrCode,
+  Wrench,
+  Loader2,
+  FileEdit,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 
-export default function HomeDashboard() {
-  const { documentsList, setDocumentsList, setCurrentDocument, setActiveTab } = useEditorStore();
+export default function HomeDashboard({
+  filterStarred = false,
+  onRefresh,
+}: {
+  filterStarred?: boolean;
+  onRefresh: () => void;
+}) {
+  const {
+    documentsList,
+    setDocumentsList,
+    setCurrentDocument,
+    setActiveTab,
+    setDashboardView,
+    searchQuery,
+    isLoadingDocs,
+  } = useEditorStore();
+
   const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [autoAnalyze, setAutoAnalyze] = useState(true);
   const [mounted, setMounted] = useState(false);
-  
-  const [uploadingFile, setUploadingFile] = useState<string | null>(null);
-  const [runSteps, setRunSteps] = useState<{ name: string; status: 'pending' | 'running' | 'done' }[]>([]);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const handleSelectDoc = (doc: PDFDocument, tab: 'pages' | 'summary' | 'ai' | 'compare' = 'ai') => {
+  const handleOpenDoc = (doc: PDFDocument, tab: 'editor' | 'summary' | 'ai' | 'compare' | 'qr' = 'editor') => {
     setCurrentDocument(doc);
     setActiveTab(tab);
   };
 
-  const handleDeleteDoc = (e: React.MouseEvent, docId: string) => {
+  const handleDeleteDoc = async (e: React.MouseEvent, doc: PDFDocument) => {
     e.stopPropagation();
-    if (confirm("Delete document?")) {
-      setDocumentsList(documentsList.filter((doc) => doc.id !== docId));
+    try {
+      await apiRequest(`/documents/${doc.id}`, { method: 'DELETE' });
+      setDocumentsList(documentsList.filter((d) => d.id !== doc.id));
+      toast.success('Document deleted', doc.title);
+    } catch (err: any) {
+      toast.error('Delete failed', err?.message);
     }
   };
 
-  const triggerBackendAnalysis = async (docId: string, file: File) => {
+  const handleToggleStar = async (e: React.MouseEvent, doc: PDFDocument) => {
+    e.stopPropagation();
     try {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = async () => {
-        const base64 = (reader.result as string).split(',')[1];
-        await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/ai/contracts/${docId}/analyze`, {
+      const updated = await apiRequest<PDFDocument>(`/documents/${doc.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isStarred: !doc.isStarred }),
+      });
+      setDocumentsList(documentsList.map((d) => (d.id === doc.id ? updated : d)));
+    } catch (err: any) {
+      toast.error('Could not update star', err?.message);
+    }
+  };
+
+  const handleUploadFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      toast.warning('PDF required', 'Please upload a valid .pdf file.');
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      const ab = await file.arrayBuffer();
+      const fd = new FormData();
+      fd.append('files', file);
+
+      const created = await apiRequest<PDFDocument>('/documents/upload', {
+        method: 'POST',
+        body: fd,
+      });
+
+      if (autoAnalyze) {
+        apiRequest(`/ai/contracts/${created.id}/analyze`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pdfBase64: base64 })
-        });
-      };
-    } catch (e) {
-      console.error("Failed to trigger analysis", e);
+          body: JSON.stringify({ filename: file.name }),
+        }).catch(() => {});
+      }
+
+      const fullDoc: PDFDocument = { ...created, fileData: ab };
+      setDocumentsList([fullDoc, ...documentsList]);
+      toast.success(
+        'PDF uploaded!',
+        autoAnalyze ? 'AI analysis started in the background.' : 'Ready to edit or convert to QR.',
+      );
+      handleOpenDoc(fullDoc, 'editor');
+      onRefresh();
+    } catch (err: any) {
+      toast.error('Upload failed', err?.message);
+    } finally {
+      setIsUploading(false);
     }
   };
 
-  const simulateWorkflowAutomation = (file: File) => {
-    setUploadingFile(file.name);
-    setRunSteps([{ name: 'Uploading to Deep Intelligence Engine...', status: 'running' as const }]);
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const arrayBuffer = e.target?.result as ArrayBuffer;
-      let actualPageCount = Math.floor(Math.random() * 5 + 3);
-
-      setRunSteps([{ name: 'Processing Document Streams...', status: 'done' }]);
-      
-      setTimeout(() => {
-        const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-        const docId = `doc-${Date.now()}`;
-        const newDoc: PDFDocument = {
-          id: docId,
-          title: file.name,
-          fileSize: `${sizeMB} MB`,
-          pageCount: actualPageCount,
-          isStarred: false,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          versionsCount: 1,
-          fileData: arrayBuffer
-        };
-        
-        triggerBackendAnalysis(docId, file);
-        setDocumentsList([newDoc, ...documentsList]);
-        setUploadingFile(null);
-        setRunSteps([]);
-        handleSelectDoc(newDoc, 'ai');
-      }, 800);
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && file.name.endsWith('.pdf')) {
-      simulateWorkflowAutomation(file);
-    } else if (file) {
-      alert("Only PDF files are supported.");
+  const filteredDocs = documentsList.filter((d) => {
+    if (filterStarred && !d.isStarred) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      return (
+        d.title.toLowerCase().includes(q) ||
+        (d.contractType || '').toLowerCase().includes(q)
+      );
     }
-  };
+    return true;
+  });
 
-  // Animation variants
-  const containerVars = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.1 } }
-  };
-  const itemVars = {
-    hidden: { opacity: 0, y: 20 },
-    show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 300, damping: 24 } }
+  // Real live KPI stats from DB
+  const totalDocs = documentsList.length;
+  const analyzedDocs = documentsList.filter((d) => d.analysisStatus === 'COMPLETED').length;
+  const totalRisks = documentsList.reduce((acc, d) => acc + (d.highRiskCount || 0), 0);
+  const totalScans = documentsList.reduce((acc, d) => acc + (d.totalQrScans || 0), 0);
+
+  const renderStatusBadge = (doc: PDFDocument) => {
+    if (doc.fileExists === false) {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-500 border border-amber-500/30 flex items-center gap-1">
+          <AlertTriangle size={10} /> Re-upload
+        </span>
+      );
+    }
+    switch (doc.analysisStatus) {
+      case 'COMPLETED':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-500 border border-emerald-500/25 flex items-center gap-1">
+            <CheckCircle2 size={10} /> Analyzed
+          </span>
+        );
+      case 'PROCESSING':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/15 text-indigo-400 border border-indigo-500/25 flex items-center gap-1">
+            <Loader2 size={10} className="animate-spin" /> {doc.analysisProgress || 10}%
+          </span>
+        );
+      case 'FAILED':
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-500/15 text-red-400 border border-red-500/25">
+            AI Failed
+          </span>
+        );
+      default:
+        return (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-secondary text-muted-foreground border border-border flex items-center gap-1">
+            <Clock size={10} /> Ready
+          </span>
+        );
+    }
   };
 
   return (
-    <motion.div 
-      initial="hidden" animate="show" variants={containerVars}
-      className="flex-1 flex flex-col p-8 overflow-y-auto space-y-10"
-    >
-      {/* AI HERO COMMAND CENTER */}
-      <motion.div variants={itemVars} className="relative rounded-3xl overflow-hidden p-10 flex flex-col md:flex-row justify-between items-center bg-gradient-to-br from-indigo-900/40 via-purple-900/30 to-slate-900 border border-white/10 shadow-2xl backdrop-blur-xl">
-        <div className="absolute top-0 right-0 -mr-20 -mt-20 w-96 h-96 bg-purple-600/20 rounded-full blur-[100px] pointer-events-none" />
-        <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-80 h-80 bg-cyan-600/20 rounded-full blur-[100px] pointer-events-none" />
-        
-        <div className="relative z-10 max-w-xl space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-purple-300">
-            <Sparkles size={12} className="text-purple-400" />
-            PDF OS Intelligence Pipeline Active
-          </div>
-          <h1 className="text-4xl md:text-5xl font-extrabold text-white tracking-tight leading-tight">
-            Analyze contracts. <br/>
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-cyan-400">Negotiate smarter.</span>
-          </h1>
-          <p className="text-base text-gray-400 font-medium">
-            Upload your document and let our hybrid AI engine extract clauses, detect critical risks, and draft redlines instantly.
-          </p>
-        </div>
+    <div className="flex-1 flex flex-col p-6 md:p-8 overflow-y-auto space-y-8">
+      {/* HERO UPLOAD COMMAND CENTER (hidden in Starred view for clarity) */}
+      {!filterStarred && (
+        <motion.div
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="relative rounded-3xl overflow-hidden p-7 md:p-9 flex flex-col lg:flex-row justify-between items-center gap-8 bg-gradient-to-br from-indigo-950/90 via-slate-900 to-purple-950/80 border border-white/10 shadow-2xl text-white"
+        >
+          <div className="absolute -top-24 -right-24 w-80 h-80 bg-indigo-500/20 rounded-full blur-[90px] pointer-events-none" />
+          <div className="absolute -bottom-24 -left-24 w-72 h-72 bg-cyan-500/15 rounded-full blur-[90px] pointer-events-none" />
 
-        <div className="relative z-10 mt-8 md:mt-0 w-full md:w-[340px]">
-          <div 
-            className={`p-8 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center text-center justify-center min-h-[220px] backdrop-blur-md ${
-              isDragging ? 'border-purple-500 bg-purple-500/10 scale-105 shadow-[0_0_40px_rgba(124,58,237,0.3)]' : 'border-white/20 bg-black/20 hover:border-purple-400/50 hover:bg-white/5'
-            }`}
-            onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              const file = e.dataTransfer.files?.[0];
-              if (file && file.name.endsWith('.pdf')) simulateWorkflowAutomation(file);
-            }}
-          >
-            {uploadingFile ? (
-              <div className="flex flex-col items-center space-y-4">
-                <BrainCircuit size={48} className="text-purple-400 animate-pulse" />
-                <span className="font-bold text-white tracking-wide">Processing Pipeline...</span>
-                <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
-                  <div className="h-full bg-gradient-to-r from-purple-500 to-cyan-500 animate-[progress_1.5s_ease-in-out_infinite]" style={{ width: '60%' }} />
+          <div className="relative z-10 max-w-xl space-y-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-indigo-200">
+              <Sparkles size={12} className="text-indigo-300" />
+              All-in-One PDF Workspace
+            </div>
+            <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight leading-tight">
+              Edit PDFs, run AI audits &{' '}
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-purple-300 to-cyan-300">
+                share via dynamic QR.
+              </span>
+            </h1>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Upload any document to annotate, e-sign, analyze risks with AI agents, or turn it straight into a trackable QR code.
+            </p>
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              <button
+                onClick={() => setDashboardView('qr')}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <QrCode size={14} className="text-cyan-300" /> Open PDF-to-QR Studio
+              </button>
+              <button
+                onClick={() => setDashboardView('tools')}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <Wrench size={14} className="text-purple-300" /> Merge / Split / Compress
+              </button>
+            </div>
+          </div>
+
+          <div className="relative z-10 w-full lg:w-[340px] space-y-3">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleUploadFile(e.dataTransfer.files?.[0]);
+              }}
+              className={`p-7 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center text-center justify-center min-h-[190px] ${
+                isDragging
+                  ? 'border-cyan-400 bg-cyan-500/15 scale-[1.02]'
+                  : 'border-white/25 bg-black/25 hover:border-indigo-400/70'
+              }`}
+            >
+              {isUploading ? (
+                <div className="flex flex-col items-center gap-3">
+                  <Loader2 size={36} className="text-indigo-300 animate-spin" />
+                  <span className="font-bold text-sm">Uploading PDF...</span>
                 </div>
-              </div>
-            ) : (
-              <>
-                <input type="file" id="hero-upload" accept=".pdf" className="hidden" onChange={handleFileUpload} />
-                <label htmlFor="hero-upload" className="cursor-pointer flex flex-col items-center gap-4">
-                  <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-500/30 group-hover:scale-110 transition-transform">
-                    <Upload size={24} className="text-white" />
-                  </div>
-                  <div className="space-y-1">
-                    <span className="block font-bold text-lg text-white">Upload Contract</span>
-                    <span className="block text-sm text-gray-400">PDF up to 50MB</span>
-                  </div>
-                </label>
-              </>
-            )}
+              ) : (
+                <>
+                  <input
+                    type="file"
+                    id="hero-pdf-upload"
+                    accept=".pdf,application/pdf"
+                    className="hidden"
+                    onChange={(e) => handleUploadFile(e.target.files?.[0])}
+                  />
+                  <label htmlFor="hero-pdf-upload" className="cursor-pointer flex flex-col items-center gap-3">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+                      <Upload size={22} className="text-white" />
+                    </div>
+                    <div>
+                      <span className="block font-bold text-base">Upload PDF Document</span>
+                      <span className="block text-xs text-slate-300 mt-0.5">Drag & drop or browse (up to 50 MB)</span>
+                    </div>
+                  </label>
+                </>
+              )}
+            </div>
+            <label className="flex items-center justify-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoAnalyze}
+                onChange={(e) => setAutoAnalyze(e.target.checked)}
+                className="accent-indigo-500 rounded"
+              />
+              Run AI contract analysis automatically on upload
+            </label>
           </div>
-        </div>
-      </motion.div>
+        </motion.div>
+      )}
 
-      {/* ANALYTICS CARDS */}
-      <motion.div variants={itemVars} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+      {/* LIVE KPI STATS */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
         {[
-          { title: "Contracts Processed", value: "1,240", icon: FileText, color: "from-blue-500/20 to-indigo-500/5", border: "border-blue-500/20", iconColor: "text-blue-400" },
-          { title: "Critical Risks Found", value: "87", icon: ShieldAlert, color: "from-red-500/20 to-orange-500/5", border: "border-red-500/20", iconColor: "text-red-400" },
-          { title: "Negotiation Edits", value: "432", icon: Target, color: "from-purple-500/20 to-fuchsia-500/5", border: "border-purple-500/20", iconColor: "text-purple-400" },
-          { title: "Hours Saved", value: "2,300", icon: Zap, color: "from-emerald-500/20 to-teal-500/5", border: "border-emerald-500/20", iconColor: "text-emerald-400" },
-        ].map((stat, i) => (
-          <motion.div whileHover={{ y: -4, scale: 1.02 }} key={i} className={`p-6 rounded-2xl bg-gradient-to-br ${stat.color} border ${stat.border} backdrop-blur-lg flex items-center justify-between`}>
+          { title: 'Total Documents', value: totalDocs, icon: FileText, color: 'text-indigo-500 dark:text-indigo-400', bg: 'bg-indigo-500/10' },
+          { title: 'AI Analyzed', value: analyzedDocs, icon: Bot, color: 'text-emerald-500 dark:text-emerald-400', bg: 'bg-emerald-500/10' },
+          { title: 'High/Critical Risks', value: totalRisks, icon: ShieldAlert, color: 'text-rose-500 dark:text-rose-400', bg: 'bg-rose-500/10' },
+          { title: 'Live QR Scans', value: totalScans, icon: QrCode, color: 'text-cyan-500 dark:text-cyan-400', bg: 'bg-cyan-500/10' },
+        ].map((stat) => (
+          <div key={stat.title} className="glass-card p-5 rounded-2xl flex items-center justify-between">
             <div>
-              <p className="text-sm font-semibold text-gray-400 mb-1">{stat.title}</p>
-              <h3 className="text-3xl font-black text-white">{stat.value}</h3>
+              <p className="text-xs font-semibold text-muted-foreground">{stat.title}</p>
+              <h3 className="text-3xl font-black text-foreground mt-1">{stat.value}</h3>
             </div>
-            <div className={`w-12 h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center ${stat.iconColor}`}>
-              <stat.icon size={24} />
+            <div className={`w-11 h-11 rounded-xl ${stat.bg} flex items-center justify-center ${stat.color}`}>
+              <stat.icon size={20} />
             </div>
-          </motion.div>
+          </div>
         ))}
-      </motion.div>
+      </div>
 
-      {/* AI-FIRST DOCUMENT GRID */}
-      <motion.div variants={itemVars} className="space-y-6">
+      {/* DOCUMENT GRID */}
+      <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Folder className="text-indigo-400" />
-            Intelligence Workspace
+          <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
+            {filterStarred ? <Star className="text-amber-400 fill-amber-400" size={20} /> : <Folder className="text-indigo-400" size={20} />}
+            {filterStarred ? 'Starred Documents' : 'Your Documents'}
+            <span className="text-xs font-semibold text-muted-foreground ml-1">({filteredDocs.length})</span>
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-          {documentsList.map((doc) => (
-            <motion.div 
-              whileHover={{ y: -4 }}
-              key={doc.id}
-              className="group flex flex-col bg-white/5 border border-white/10 rounded-2xl overflow-hidden backdrop-blur-md shadow-xl"
-            >
-              <div className="p-5 flex-1 cursor-pointer" onClick={() => handleSelectDoc(doc, 'pages')}>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="p-2.5 bg-indigo-500/20 rounded-lg text-indigo-400">
-                    <FileText size={20} />
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase bg-green-500/20 text-green-400 border border-green-500/20">
-                    Analyzed
-                  </span>
-                </div>
-                <h3 className="text-lg font-bold text-white mb-1 truncate">{doc.title}</h3>
-                <div className="flex items-center gap-3 text-xs text-gray-400 font-medium">
-                  <span>{doc.fileSize}</span> • 
-                  <span>{doc.pageCount} Pages</span> •
-                  <span>{mounted ? new Date(doc.createdAt).toLocaleDateString() : ''}</span>
-                </div>
-              </div>
-              
-              <div className="px-5 py-4 bg-black/20 border-t border-white/5 grid grid-cols-3 gap-2">
-                <button 
-                  onClick={() => handleSelectDoc(doc, 'summary')}
-                  className="flex flex-col items-center justify-center gap-1.5 p-2 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white transition-colors"
-                >
-                  <ShieldAlert size={16} className="text-orange-400" />
-                  <span className="text-[10px] font-bold uppercase">Summary</span>
-                </button>
-                <button 
-                  onClick={() => handleSelectDoc(doc, 'ai')}
-                  className="flex flex-col items-center justify-center gap-1.5 p-2 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white transition-colors"
-                >
-                  <Bot size={16} className="text-cyan-400" />
-                  <span className="text-[10px] font-bold uppercase">Copilot</span>
-                </button>
-                <button 
-                  onClick={() => handleSelectDoc(doc, 'compare')}
-                  className="flex flex-col items-center justify-center gap-1.5 p-2 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white transition-colors"
-                >
-                  <ArrowRightLeft size={16} className="text-purple-400" />
-                  <span className="text-[10px] font-bold uppercase">Compare</span>
-                </button>
-              </div>
-              
-              {/* Floating Delete */}
-              <button 
-                onClick={(e) => handleDeleteDoc(e, doc.id)}
-                className="absolute top-4 right-4 p-2 rounded-full bg-black/40 text-gray-400 opacity-0 group-hover:opacity-100 hover:bg-red-500/20 hover:text-red-400 transition-all"
+        {isLoadingDocs ? (
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-44 rounded-2xl border border-border bg-secondary/40 animate-pulse" />
+            ))}
+          </div>
+        ) : filteredDocs.length > 0 ? (
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5">
+            {filteredDocs.map((doc) => (
+              <motion.div
+                whileHover={{ y: -3 }}
+                key={doc.id}
+                className="group relative flex flex-col glass-card rounded-2xl overflow-hidden transition-all hover:border-indigo-500/40"
               >
-                <Trash2 size={14} />
-              </button>
-            </motion.div>
-          ))}
-          {documentsList.length === 0 && (
-            <div className="col-span-full p-12 rounded-3xl border-2 border-dashed border-white/10 flex flex-col items-center text-center text-gray-500">
-              <Folder size={48} className="mb-4 opacity-50" />
-              <h3 className="text-xl font-bold text-white mb-2">No documents yet</h3>
-              <p>Upload a contract above to initialize the AI analysis pipeline.</p>
-            </div>
-          )}
-        </div>
-      </motion.div>
+                <div className="p-5 flex-1 cursor-pointer" onClick={() => handleOpenDoc(doc, 'editor')}>
+                  <div className="flex justify-between items-start gap-2 mb-3">
+                    <div className="p-2.5 bg-indigo-500/15 rounded-xl text-indigo-500 dark:text-indigo-400">
+                      <FileText size={18} />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {renderStatusBadge(doc)}
+                      <button
+                        onClick={(e) => handleToggleStar(e, doc)}
+                        className="p-1.5 rounded-lg hover:bg-secondary text-muted-foreground transition-colors"
+                        title={doc.isStarred ? 'Unstar' : 'Star document'}
+                      >
+                        <Star size={14} className={doc.isStarred ? 'text-amber-400 fill-amber-400' : ''} />
+                      </button>
+                      <button
+                        onClick={(e) => handleDeleteDoc(e, doc)}
+                        className="p-1.5 rounded-lg hover:bg-red-500/15 text-muted-foreground hover:text-red-500 transition-colors"
+                        title="Delete document"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <h3 className="text-base font-bold text-foreground truncate" title={doc.title}>
+                    {doc.title}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground mt-1.5">
+                    <span>{doc.fileSize}</span>
+                    <span>•</span>
+                    <span>{doc.pageCount} pg{doc.pageCount === 1 ? '' : 's'}</span>
+                    <span>•</span>
+                    <span>{mounted ? new Date(doc.createdAt).toLocaleDateString() : ''}</span>
+                    {(doc.qrCount || 0) > 0 && (
+                      <>
+                        <span>•</span>
+                        <span className="text-cyan-500 font-semibold">{doc.totalQrScans || 0} QR scan{doc.totalQrScans === 1 ? '' : 's'}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
 
-    </motion.div>
+                <div className="px-3 py-2.5 bg-secondary/40 dark:bg-black/25 border-t border-border grid grid-cols-5 gap-1">
+                  <button
+                    onClick={() => handleOpenDoc(doc, 'editor')}
+                    className="flex flex-col items-center gap-1 py-1.5 rounded-lg hover:bg-card text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <FileEdit size={14} className="text-indigo-400" />
+                    <span className="text-[9.5px] font-bold uppercase">Edit</span>
+                  </button>
+                  <button
+                    onClick={() => handleOpenDoc(doc, 'qr')}
+                    className="flex flex-col items-center gap-1 py-1.5 rounded-lg hover:bg-card text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <QrCode size={14} className="text-cyan-400" />
+                    <span className="text-[9.5px] font-bold uppercase">QR</span>
+                  </button>
+                  <button
+                    onClick={() => handleOpenDoc(doc, 'summary')}
+                    className="flex flex-col items-center gap-1 py-1.5 rounded-lg hover:bg-card text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <ShieldAlert size={14} className="text-amber-400" />
+                    <span className="text-[9.5px] font-bold uppercase">Summary</span>
+                  </button>
+                  <button
+                    onClick={() => handleOpenDoc(doc, 'ai')}
+                    className="flex flex-col items-center gap-1 py-1.5 rounded-lg hover:bg-card text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <Bot size={14} className="text-emerald-400" />
+                    <span className="text-[9.5px] font-bold uppercase">Copilot</span>
+                  </button>
+                  <button
+                    onClick={() => handleOpenDoc(doc, 'compare')}
+                    className="flex flex-col items-center gap-1 py-1.5 rounded-lg hover:bg-card text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <ArrowRightLeft size={14} className="text-purple-400" />
+                    <span className="text-[9.5px] font-bold uppercase">Compare</span>
+                  </button>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        ) : (
+          <div className="glass-card rounded-3xl p-12 text-center border-dashed">
+            <Folder size={40} className="mx-auto text-muted-foreground/50 mb-3" />
+            <h3 className="text-base font-bold text-foreground mb-1">
+              {filterStarred ? 'No starred documents yet' : searchQuery ? 'No matching documents' : 'No documents yet'}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {filterStarred
+                ? 'Click the star icon on any document to pin it here.'
+                : 'Upload a PDF above to edit, analyze, or generate a dynamic QR code.'}
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

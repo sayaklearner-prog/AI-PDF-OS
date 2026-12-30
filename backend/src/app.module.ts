@@ -11,6 +11,8 @@ import { AiService } from './ai/ai.service';
 import { AiController } from './ai/ai.controller';
 import { QrService } from './qr/qr.service';
 import { QrController } from './qr/qr.controller';
+import { QrShortController } from './qr/qr-short.controller';
+import { CloudStorageService } from './storage/cloud-storage.service';
 import { CollaborationGateway } from './collaboration/collaboration.gateway';
 
 // Contract Intelligence AI Pipeline
@@ -35,13 +37,16 @@ import { NegotiationAgent } from './ai/agents/negotiation.agent';
     DocumentsController,
     AiController,
     QrController,
+    QrShortController,
   ],
   providers: [
     AppService,
     PrismaService,
+    CloudStorageService,
     DocumentsService,
     AiService,
     QrService,
+    QrController,
     CollaborationGateway,
     
     // Contract Intelligence Pipeline

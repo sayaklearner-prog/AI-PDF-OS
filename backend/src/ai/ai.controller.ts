@@ -1,64 +1,86 @@
-import { Controller, Post, Get, Body, Param, NotFoundException } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Param,
+  NotFoundException,
+  BadRequestException,
+  Logger,
+} from '@nestjs/common';
 import { AiService } from './ai.service';
 import { ContractPipelineService } from './orchestrator/contract-pipeline.service';
 import { VectorService } from './services/vector.service';
 import { ComparisonService } from './services/comparison.service';
+import { DocumentsService } from '../documents/documents.service';
 import { PrismaService } from '../prisma.service';
-enum AnalysisStatus {
-  PENDING = 'PENDING',
-  PROCESSING = 'PROCESSING',
-  COMPLETED = 'COMPLETED',
-  FAILED = 'FAILED'
-}
 
 @Controller('ai')
 export class AiController {
+  private readonly logger = new Logger(AiController.name);
+
   constructor(
     private readonly aiService: AiService,
     private readonly pipelineService: ContractPipelineService,
     private readonly vectorService: VectorService,
     private readonly comparisonService: ComparisonService,
-    private readonly prisma: PrismaService
+    private readonly documentsService: DocumentsService,
+    private readonly prisma: PrismaService,
   ) {}
 
   @Post('contracts/:id/analyze')
   async analyzeContract(
     @Param('id') documentId: string,
-    @Body('pdfBase64') pdfBase64: string // For MVP, passing base64. In prod, fetch from S3/storage
+    @Body('pdfBase64') pdfBase64?: string,
+    @Body('filename') filename?: string,
   ) {
-    const buffer = Buffer.from(pdfBase64, 'base64');
-    
-    // Fire and forget - runs asynchronously
-    this.pipelineService.runPipeline(documentId, buffer);
-    
+    let buffer: Buffer;
+    if (pdfBase64) {
+      buffer = Buffer.from(pdfBase64, 'base64');
+      // Also store file on disk so editor/QR work immediately for this document
+      if (!this.documentsService.hasFileOnDisk(documentId)) {
+        await this.documentsService.saveUploadedFile(buffer, documentId).catch(() => {});
+      }
+    } else if (this.documentsService.hasFileOnDisk(documentId)) {
+      buffer = await this.documentsService.getFileBuffer(documentId);
+    } else {
+      throw new BadRequestException('No PDF data provided and document file not found on server.');
+    }
+
+    // Fire and forget safely with error logging
+    this.pipelineService.runPipeline(documentId, buffer, filename).catch((err) => {
+      this.logger.error(`Unhandled pipeline error for ${documentId}: ${err?.message}`);
+    });
+
     return { message: 'Contract analysis started', documentId };
   }
 
   @Get('contracts/:id/status')
   async getAnalysisStatus(@Param('id') documentId: string) {
     const analysis = await this.prisma.contractAnalysis.findUnique({
-      where: { documentId }
+      where: { documentId },
     });
 
     if (!analysis) {
       return {
         status: 'PENDING',
         progressPercentage: 0,
-        errorMessage: null
+        errorMessage: null,
       };
     }
 
     return {
       status: analysis.analysisStatus,
       progressPercentage: analysis.progressPercentage,
-      errorMessage: analysis.errorMessage
+      errorMessage: analysis.errorMessage,
+      completedAt: analysis.completedAt,
     };
   }
 
   @Get('contracts/:id/summary')
   async getExecutiveSummary(@Param('id') documentId: string) {
     const analysis = await this.prisma.contractAnalysis.findUnique({
-      where: { documentId }
+      where: { documentId },
     });
 
     if (!analysis || !analysis.executiveSummary) {
@@ -67,34 +89,37 @@ export class AiController {
 
     return {
       contractType: analysis.contractType,
-      parties: analysis.parties ? JSON.parse(analysis.parties as string) : null,
-      dates: analysis.dates ? JSON.parse(analysis.dates as string) : null,
-      executiveSummary: analysis.executiveSummary ? JSON.parse(analysis.executiveSummary as string) : null
+      parties: analysis.parties ? JSON.parse(analysis.parties) : [],
+      dates: analysis.dates ? JSON.parse(analysis.dates) : {},
+      executiveSummary: analysis.executiveSummary ? JSON.parse(analysis.executiveSummary) : null,
+      completedAt: analysis.completedAt,
     };
   }
 
   @Post('contracts/:id/chat')
   async contractChat(
     @Param('id') documentId: string,
-    @Body('query') query: string
+    @Body('query') query: string,
   ) {
-    // 1. Semantic Search for relevant clauses
+    if (!query || !query.trim()) {
+      throw new BadRequestException('Query cannot be empty.');
+    }
+
     const relevantClauses = await this.vectorService.searchClauses(documentId, query, 5);
 
     if (relevantClauses.length === 0) {
-      // Fallback to old full-text search if no clauses exist
       return this.aiService.queryDocument(documentId, query);
     }
 
-    // 2. Build RAG Context
-    const context = relevantClauses.map((c, i) => `[Page ${c.page}] ${c.title || c.type}: ${c.text}`).join('\n\n');
+    const context = relevantClauses
+      .map((c) => `[Page ${c.page}] ${c.title || c.type}: ${c.text}`)
+      .join('\n\n');
 
-    // 3. Query LLM
     const prompt = `
       You are an expert legal counsel assisting a user with their contract.
       Answer the user's question accurately using ONLY the provided context clauses.
       Cite the page numbers of the clauses you use to formulate your answer.
-      
+
       Context Clauses:
       ${context}
 
@@ -102,23 +127,24 @@ export class AiController {
     `;
 
     const reply = await this.aiService.generateText(prompt, { temperature: 0.1 });
-    
-    const citations = relevantClauses.map(c => ({
-      page: c.page,
-      text: c.title || c.type || c.text.substring(0, 50)
+
+    // Consistently return 1-indexed page numbers
+    const citations = relevantClauses.map((c) => ({
+      page: c.page || 1,
+      text: c.title || c.type || c.text.substring(0, 60),
     }));
 
     return { reply, citations };
   }
+
   @Get('contracts/:id/clauses')
   async getContractClauses(@Param('id') documentId: string) {
     const analysis = await this.prisma.contractAnalysis.findUnique({
       where: { documentId },
-      include: { clauses: true }
+      include: { clauses: { orderBy: [{ riskScore: 'desc' }, { page: 'asc' }] } },
     });
 
     if (!analysis) {
-      // Return empty array if analysis hasn't started yet instead of 404
       return [];
     }
 
@@ -134,25 +160,32 @@ export class AiController {
       where: { id: clauseId },
       data: {
         rewriteStatus: 'ACCEPTED',
-        // In a real system, this might trigger a PDF editor API to replace text on canvas
-      }
+        acceptedRewrite: clause.proposedRewrite,
+      },
     });
   }
 
   @Post('contracts/clauses/:clauseId/reject-rewrite')
   async rejectRewrite(@Param('clauseId') clauseId: string) {
+    const clause = await this.prisma.clause.findUnique({ where: { id: clauseId } });
+    if (!clause) throw new NotFoundException('Clause not found');
+
     return this.prisma.clause.update({
       where: { id: clauseId },
-      data: { rewriteStatus: 'REJECTED' }
+      data: {
+        rewriteStatus: 'REJECTED',
+      },
     });
   }
 
   @Post('contracts/compare')
-  async compareContracts(@Body('baseDocumentId') baseDocId: string, @Body('targetDocumentId') targetDocId: string) {
+  async compareContracts(
+    @Body('baseDocumentId') baseDocId: string,
+    @Body('targetDocumentId') targetDocId: string,
+  ) {
     return this.comparisonService.compareContracts(baseDocId, targetDocId);
   }
 
-  // Legacy endpoints to prevent breaking existing UI temporarily
   @Post('query')
   async queryDocument(@Body('documentId') documentId: string, @Body('query') query: string) {
     return this.aiService.queryDocument(documentId, query);

@@ -49,6 +49,9 @@ model Document {
   fileUrl       String
   fileSize      Int
   pageCount     Int?
+  storageType   String            @default("local") // "local" | "database" | "supabase"
+  storageKey    String?
+  fileBytes     Bytes?
   isStarred     Boolean           @default(false)
   ownerId       String
   workspaceId   String?
@@ -122,9 +125,18 @@ model QrIntelligence {
   id            String      @id @default(uuid())
   documentId    String
   qrToken       String      @unique
+  label         String?
   pageIndex     Int?
   redirectUrl   String
   scanCount     Int         @default(0)
+  isActive      Boolean     @default(true)
+  expiresAt     DateTime?
+  passwordHash  String?
+  fgColor       String      @default("#0f172a")
+  bgColor       String      @default("#ffffff")
+  errorLevel    String      @default("M")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @default(now()) @updatedAt
   scans         QrScan[]
   document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
 }
@@ -134,6 +146,9 @@ model QrScan {
   qrIntelligenceId String
   scannedAt        DateTime        @default(now())
   device           String?
+  browser          String?
+  os               String?
+  userAgent        String?
   location         String?
   country          String?
   qrIntelligence   QrIntelligence  @relation(fields: [qrIntelligenceId], references: [id], onDelete: Cascade)

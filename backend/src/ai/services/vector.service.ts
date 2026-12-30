@@ -7,41 +7,47 @@ export class VectorService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * For the MVP, we use simple SQL LIKE / ILIKE queries against the extracted clauses.
-   * In Phase 2, this will be upgraded to pgvector embeddings using the LLM provider.
-   */
-  async searchClauses(documentId: string, query: string, topK: number = 5) {
-    this.logger.log(`Performing MVP semantic search for: "${query}" in doc ${documentId}`);
+  async searchClauses(documentId: string, query: string, topK = 5) {
+    this.logger.log(`Searching clauses for: "${query}" in doc ${documentId}`);
 
     const analysis = await this.prisma.contractAnalysis.findUnique({
       where: { documentId },
-      include: { clauses: true }
+      include: { clauses: true },
     });
 
     if (!analysis || !analysis.clauses.length) {
       return [];
     }
 
-    const queryTerms = query.toLowerCase().split(/\s+/).filter(t => t.length > 3);
-    
-    // Simplistic ranking based on term matching within Clause Text and Title
-    const scoredClauses = analysis.clauses.map(clause => {
+    const stopWords = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'what', 'are', 'about', 'can', 'how', 'does']);
+    const queryTerms = query
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 && !stopWords.has(t));
+
+    if (queryTerms.length === 0) {
+      return analysis.clauses.slice(0, topK);
+    }
+
+    const scoredClauses = analysis.clauses.map((clause) => {
       let score = 0;
       const lowerText = clause.text.toLowerCase();
       const lowerTitle = (clause.title || '').toLowerCase();
-      
+      const lowerType = (clause.type || '').toLowerCase();
+
       for (const term of queryTerms) {
         if (lowerText.includes(term)) score += 1;
-        if (lowerTitle.includes(term)) score += 2; // Weight titles higher
+        if (lowerTitle.includes(term)) score += 3;
+        if (lowerType.includes(term)) score += 2;
       }
       return { clause, score };
     });
 
     return scoredClauses
-      .filter(sc => sc.score > 0)
+      .filter((sc) => sc.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, topK)
-      .map(sc => sc.clause);
+      .map((sc) => sc.clause);
   }
 }

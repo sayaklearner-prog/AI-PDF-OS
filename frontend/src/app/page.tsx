@@ -1,427 +1,426 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { motion, useScroll, useTransform, AnimatePresence } from 'framer-motion';
-import { 
-  ArrowRight, ShieldAlert, Sparkles, FileText, Zap, 
-  CheckCircle2, Play, Users, BarChart3, Scale, Clock, 
-  ChevronRight, BrainCircuit
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ArrowRight,
+  ShieldAlert,
+  Sparkles,
+  FileText,
+  Zap,
+  CheckCircle2,
+  Play,
+  QrCode,
+  Wrench,
+  Scale,
+  ChevronRight,
+  BrainCircuit,
+  Lock,
+  Download,
+  BarChart3,
+  X,
+  FileEdit,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useEditorStore } from '../store/editorStore';
+
+const LEGAL_MODAL_COPY: Record<'privacy' | 'terms' | 'security', { title: string; body: string }> = {
+  privacy: {
+    title: 'Privacy Policy',
+    body: 'PDF OS stores uploaded documents and dynamic QR campaign metadata only on the backend server you connect to. Passwords for protected QR links are hashed using scrypt with random salts and are never stored in plain text. You can delete any document or QR campaign at any time directly from your dashboard.',
+  },
+  terms: {
+    title: 'Terms of Use',
+    body: 'PDF OS provides AI-assisted document review, PDF manipulation, and QR code sharing tools for productivity and informational purposes. AI risk scores and proposed clause rewrites are suggestions and do not constitute formal legal advice. Always consult a qualified attorney before signing material agreements.',
+  },
+  security: {
+    title: 'Security Architecture',
+    body: 'Dynamic QR access links support expiration dates, instant pause/resume, and salted scrypt password gates with HMAC-signed short-lived access tokens. Server API keys (AI/ML API & Featherless) remain strictly server-side via environment variables and are never exposed to client browsers.',
+  },
+};
 
 export default function LandingPage() {
   const router = useRouter();
-  const { scrollYProgress } = useScroll();
-  const y = useTransform(scrollYProgress, [0, 1], ['0%', '50%']);
-  
+  const { setDashboardView } = useEditorStore();
   const [activeAgent, setActiveAgent] = useState(0);
+  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | 'security' | null>(null);
 
-  // Enforce dark mode on landing page for premium aesthetic
   useEffect(() => {
     document.documentElement.classList.add('dark');
   }, []);
 
+  const goTo = (view: 'documents' | 'qr' | 'tools' = 'documents') => {
+    setDashboardView(view);
+    router.push('/dashboard');
+  };
+
   return (
-    <div className="min-h-screen bg-[#0A0A0B] text-white selection:bg-indigo-500/30 overflow-x-hidden font-sans">
-      {/* Dynamic Aurora Background (Optimized for Performance) */}
+    <div className="min-h-screen bg-[#080a0f] text-white selection:bg-indigo-500/30 overflow-x-hidden">
+      {/* Ambient Background */}
       <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-0 left-0 w-full h-full bg-[#0A0A0B]" />
-        <div className="absolute -top-[20%] -left-[10%] w-[60%] h-[60%] bg-[radial-gradient(circle,rgba(79,70,229,0.15)_0%,transparent_60%)] animate-blob will-change-transform" />
-        <div className="absolute top-[20%] -right-[10%] w-[50%] h-[70%] bg-[radial-gradient(circle,rgba(147,51,234,0.15)_0%,transparent_60%)] animate-blob animation-delay-2000 will-change-transform" />
-        <div className="absolute -bottom-[20%] left-[20%] w-[70%] h-[50%] bg-[radial-gradient(circle,rgba(37,99,235,0.15)_0%,transparent_60%)] animate-blob animation-delay-4000 will-change-transform" />
+        <div className="absolute -top-[20%] -left-[10%] w-[55%] h-[55%] bg-[radial-gradient(circle,rgba(99,102,241,0.16)_0%,transparent_65%)] animate-blob" />
+        <div className="absolute top-[15%] -right-[10%] w-[50%] h-[60%] bg-[radial-gradient(circle,rgba(139,92,246,0.14)_0%,transparent_65%)] animate-blob" />
+        <div className="absolute -bottom-[20%] left-[25%] w-[60%] h-[50%] bg-[radial-gradient(circle,rgba(6,182,212,0.12)_0%,transparent_65%)] animate-blob" />
       </div>
 
       {/* Navigation */}
-      <nav className="fixed top-0 w-full z-50 border-b border-white/5 bg-[#0A0A0B]/80 backdrop-blur-md">
+      <nav className="fixed top-0 w-full z-50 border-b border-white/5 bg-[#080a0f]/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold text-xl tracking-tight">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
-              <Scale size={18} className="text-white" />
+          <div className="flex items-center gap-2.5 font-extrabold text-lg tracking-tight">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/25">
+              <Scale size={17} className="text-white" />
             </div>
             PDF<span className="text-indigo-400">OS</span>
           </div>
-          <div className="hidden md:flex items-center gap-8 text-sm font-medium text-gray-400">
+          <div className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-400">
             <a href="#features" className="hover:text-white transition-colors">Features</a>
+            <a href="#qr-showcase" className="hover:text-white transition-colors">PDF to QR</a>
             <a href="#how-it-works" className="hover:text-white transition-colors">How it Works</a>
             <a href="#agents" className="hover:text-white transition-colors">AI Agents</a>
           </div>
-          <button 
-            onClick={() => router.push('/dashboard')}
-            className="px-5 py-2 rounded-full bg-white text-black text-sm font-semibold hover:scale-105 transition-transform active:scale-95"
-          >
-            Dashboard
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => goTo('qr')}
+              className="hidden sm:flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-semibold text-white transition-colors"
+            >
+              <QrCode size={14} className="text-cyan-400" /> PDF to QR
+            </button>
+            <button
+              onClick={() => goTo('documents')}
+              className="px-5 py-2 rounded-full bg-white text-black text-xs font-bold hover:scale-105 transition-transform active:scale-95"
+            >
+              Open Dashboard
+            </button>
+          </div>
         </div>
       </nav>
 
-      <main className="relative z-10 pt-32">
-        {/* Hero Section */}
-        <section className="max-w-7xl mx-auto px-6 pt-20 pb-32 text-center">
+      <main className="relative z-10 pt-28">
+        {/* Hero */}
+        <section className="max-w-7xl mx-auto px-6 pt-16 pb-24 text-center">
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
+            initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, ease: "easeOut" }}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-sm font-medium mb-8"
+            transition={{ duration: 0.6 }}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold mb-7"
           >
-            <Sparkles size={16} className="text-indigo-400" />
-            <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-purple-400">
-              Introducing PDF OS 2.0
+            <Sparkles size={14} className="text-indigo-400" />
+            <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-300 to-cyan-300">
+              PDF OS 2.0 • Built-in Editor, AI Agents & Dynamic QR
             </span>
           </motion.div>
 
-          <motion.h1 
-            initial={{ opacity: 0, y: 20 }}
+          <motion.h1
+            initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.1, ease: "easeOut" }}
-            className="text-6xl md:text-8xl font-extrabold tracking-tight mb-8 leading-[1.1]"
+            transition={{ duration: 0.6, delay: 0.08 }}
+            className="text-5xl md:text-7xl font-extrabold tracking-tight mb-6 leading-[1.08]"
           >
-            Your AI Contract <br />
-            <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-indigo-400 animate-gradient-x">
-              Copilot.
+            The Intelligent Workspace <br />
+            for{' '}
+            <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-400 animate-gradient-x">
+              Every PDF.
             </span>
           </motion.h1>
 
-          <motion.p 
-            initial={{ opacity: 0, y: 20 }}
+          <motion.p
+            initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.2, ease: "easeOut" }}
-            className="text-xl md:text-2xl text-gray-400 mb-12 max-w-3xl mx-auto leading-relaxed"
+            transition={{ duration: 0.6, delay: 0.16 }}
+            className="text-lg md:text-xl text-slate-400 mb-10 max-w-2xl mx-auto leading-relaxed"
           >
-            Upload any contract. Identify hidden risks instantly. <br className="hidden md:block" />
-            Understand legal jargon in plain English. Negotiate smarter before you sign.
+            Edit, annotate, e-sign, merge, split, compress, audit contracts with AI, and convert any PDF into a secure, trackable dynamic QR code in seconds.
           </motion.p>
 
-          <motion.div 
-            initial={{ opacity: 0, y: 20 }}
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.3, ease: "easeOut" }}
-            className="flex flex-col sm:flex-row items-center justify-center gap-4"
+            transition={{ duration: 0.6, delay: 0.24 }}
+            className="flex flex-col sm:flex-row items-center justify-center gap-3.5"
           >
-            <button 
-              onClick={() => router.push('/dashboard')}
-              className="group relative px-8 py-4 bg-white text-black rounded-full font-semibold text-lg flex items-center gap-2 hover:scale-105 transition-all active:scale-95 overflow-hidden"
+            <button
+              onClick={() => goTo('documents')}
+              className="group px-8 py-4 bg-white text-black rounded-full font-bold text-base flex items-center gap-2 hover:scale-105 transition-all active:scale-95 shadow-[0_0_40px_-10px_rgba(255,255,255,0.4)]"
             >
-              <div className="absolute inset-0 bg-gradient-to-r from-indigo-100 to-purple-100 opacity-0 group-hover:opacity-100 transition-opacity" />
-              <span className="relative">Get Started</span>
-              <ArrowRight size={20} className="relative group-hover:translate-x-1 transition-transform" />
+              Launch Workspace
+              <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
             </button>
-            <button className="px-8 py-4 bg-white/5 border border-white/10 text-white rounded-full font-semibold text-lg flex items-center gap-2 hover:bg-white/10 transition-colors">
-              <Play size={20} />
-              Watch Demo
+            <button
+              onClick={() => goTo('qr')}
+              className="px-8 py-4 bg-indigo-600/20 border border-indigo-400/30 hover:bg-indigo-600/30 text-white rounded-full font-bold text-base flex items-center gap-2 transition-colors"
+            >
+              <QrCode size={18} className="text-cyan-300" />
+              Convert PDF to QR
             </button>
+            <a
+              href="#live-demo"
+              className="px-6 py-4 bg-white/5 border border-white/10 text-white rounded-full font-semibold text-base flex items-center gap-2 hover:bg-white/10 transition-colors"
+            >
+              <Play size={16} />
+              Preview
+            </a>
           </motion.div>
 
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 1, delay: 0.5 }}
-            className="mt-14 flex flex-col items-center justify-center gap-4 text-sm text-gray-400"
-          >
-            <div className="flex items-center gap-2 bg-white/5 border border-white/10 px-4 py-2 rounded-full backdrop-blur-sm shadow-xl">
-              <span className="text-gray-400 font-medium">Engineered from scratch by</span>
-              <span className="font-bold text-white tracking-wide">Sayak Mondal</span>
-            </div>
-            
-            <div className="text-[10px] font-bold uppercase tracking-widest text-gray-500 mt-2 mb-1">
-              In Collaboration With
-            </div>
-            
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-bold uppercase tracking-widest mt-1">
-              <span className="flex items-center gap-1.5 bg-purple-500/10 border border-purple-500/20 px-3 py-1.5 rounded-md text-purple-300/80">
-                <Sparkles size={14} className="text-purple-400" />
-                AI / ML
-              </span>
-              <span className="flex items-center gap-1.5 bg-pink-500/10 border border-pink-500/20 px-3 py-1.5 rounded-md text-pink-300/80">
-                <Zap size={14} className="text-pink-400" />
-                Featherless
-              </span>
-              <span className="flex items-center gap-1.5 bg-blue-500/10 border border-blue-500/20 px-3 py-1.5 rounded-md text-blue-300/80">
-                <Users size={14} className="text-blue-400" />
-                Band AI
-              </span>
-            </div>
-          </motion.div>
-        </section>
-
-        {/* About This App Section */}
-        <section className="max-w-4xl mx-auto px-6 mb-32 text-center" id="about">
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, margin: "-100px" }}
-            transition={{ duration: 0.8 }}
-            className="flex flex-col items-center gap-6"
-          >
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-xs font-bold uppercase tracking-widest text-indigo-400">
-              <FileText size={14} /> About This Platform
-            </div>
-            <h2 className="text-3xl md:text-5xl font-bold tracking-tight text-white leading-tight">
-              Understand, Edit, and Share Documents <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-purple-400">Smarter</span>
-            </h2>
-            <p className="text-lg md:text-xl text-gray-400 leading-relaxed max-w-3xl">
-              From AI-powered contract analysis and risk detection to professional PDF editing and dynamic QR code generation, our platform transforms complex documents into actionable insights. Review faster, negotiate confidently, edit seamlessly, and share securely—all in a single intelligent workspace.
-            </p>
-          </motion.div>
-        </section>
-
-        {/* Live Animated AI Demo Section */}
-        <section className="max-w-6xl mx-auto px-6 mb-40">
-          <motion.div 
-            initial={{ opacity: 0, y: 40 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, margin: "-100px" }}
-            transition={{ duration: 1 }}
-            className="relative rounded-2xl border border-white/10 bg-[#0F1117] shadow-2xl overflow-hidden"
-          >
-            {/* Browser Header */}
-            <div className="h-12 border-b border-white/10 flex items-center px-4 gap-2 bg-[#1A1D24]">
-              <div className="flex gap-2">
-                <div className="w-3 h-3 rounded-full bg-red-500/80" />
-                <div className="w-3 h-3 rounded-full bg-yellow-500/80" />
-                <div className="w-3 h-3 rounded-full bg-green-500/80" />
-              </div>
-              <div className="mx-auto w-1/3 h-6 bg-white/5 rounded-md flex items-center justify-center text-xs text-gray-500">
-                <ShieldAlert size={12} className="mr-2" /> secure.pdfos.ai
-              </div>
-            </div>
-
-            {/* Dashboard Mockup */}
-            <div className="flex h-[500px]">
-              {/* Sidebar */}
-              <div className="w-64 border-r border-white/10 p-4 bg-[#0A0A0B]">
-                <div className="h-8 w-3/4 bg-white/5 rounded mb-8" />
-                <div className="space-y-4">
-                  {[1,2,3,4].map(i => (
-                    <div key={i} className="flex items-center gap-3">
-                      <div className="w-4 h-4 rounded-sm bg-white/10" />
-                      <div className="h-4 flex-1 bg-white/5 rounded" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-              
-              {/* Main Content (Animated) */}
-              <div className="flex-1 p-8 relative overflow-hidden">
-                <div className="max-w-2xl mx-auto">
-                  <div className="flex items-center justify-between mb-8">
-                    <div className="h-8 w-1/3 bg-white/10 rounded" />
-                    <div className="px-3 py-1 bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 rounded-full text-xs font-semibold flex items-center gap-1">
-                      <Sparkles size={12} /> AI Analysis Complete
-                    </div>
-                  </div>
-
-                  <div className="space-y-6">
-                    {/* Animated Scanning Effect */}
-                    <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-indigo-500 to-transparent animate-scan" />
-
-                    {/* Clauses */}
-                    <motion.div 
-                      initial={{ opacity: 0, x: -20 }}
-                      whileInView={{ opacity: 1, x: 0 }}
-                      transition={{ delay: 0.2 }}
-                      className="p-4 rounded-xl border border-red-500/20 bg-red-500/5 relative overflow-hidden"
-                    >
-                      <div className="absolute left-0 top-0 bottom-0 w-1 bg-red-500" />
-                      <div className="flex justify-between items-start mb-2">
-                        <div className="font-semibold text-red-400 text-sm">Critical Risk Detected</div>
-                        <div className="text-xs text-gray-500">Auto-Renewal Clause</div>
-                      </div>
-                      <div className="text-sm text-gray-300 mb-3">
-                        "The agreement shall automatically renew for successive terms of three (3) years unless terminated with 90 days written notice."
-                      </div>
-                      <div className="p-3 bg-[#0A0A0B] rounded-lg border border-white/5 text-sm">
-                        <div className="text-indigo-400 font-semibold mb-1 flex items-center gap-2">
-                          <Sparkles size={14} /> AI Recommendation
-                        </div>
-                        <span className="text-gray-400">Suggest capping renewal at 1 year and reducing notice period to 30 days.</span>
-                      </div>
-                    </motion.div>
-
-                    <motion.div 
-                      initial={{ opacity: 0, x: -20 }}
-                      whileInView={{ opacity: 1, x: 0 }}
-                      transition={{ delay: 0.4 }}
-                      className="p-4 rounded-xl border border-yellow-500/20 bg-yellow-500/5 relative overflow-hidden"
-                    >
-                      <div className="absolute left-0 top-0 bottom-0 w-1 bg-yellow-500" />
-                      <div className="flex justify-between items-start mb-2">
-                        <div className="font-semibold text-yellow-400 text-sm">Moderate Risk</div>
-                        <div className="text-xs text-gray-500">Liability Cap</div>
-                      </div>
-                      <div className="h-2 w-full bg-white/5 rounded mt-2" />
-                      <div className="h-2 w-3/4 bg-white/5 rounded mt-2" />
-                    </motion.div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            
-            {/* Glow below mockup */}
-            <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 w-[80%] h-20 bg-indigo-500/30 blur-[100px] pointer-events-none" />
-          </motion.div>
-        </section>
-
-        {/* Social Proof Metrics */}
-        <section className="max-w-7xl mx-auto px-6 mb-40 border-y border-white/5 py-12">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-            <div>
-              <div className="text-4xl md:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-b from-white to-gray-500 mb-2">10M+</div>
-              <div className="text-sm text-gray-400 font-medium tracking-wide uppercase">Contracts Analyzed</div>
-            </div>
-            <div>
-              <div className="text-4xl md:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-b from-white to-gray-500 mb-2">99.8%</div>
-              <div className="text-sm text-gray-400 font-medium tracking-wide uppercase">Accuracy Rate</div>
-            </div>
-            <div>
-              <div className="text-4xl md:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-b from-white to-gray-500 mb-2">2.5s</div>
-              <div className="text-sm text-gray-400 font-medium tracking-wide uppercase">Avg Analysis Time</div>
-            </div>
-            <div>
-              <div className="text-4xl md:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-b from-white to-gray-500 mb-2">$50B+</div>
-              <div className="text-sm text-gray-400 font-medium tracking-wide uppercase">Risk Prevented</div>
-            </div>
+          <div className="mt-12 inline-flex items-center gap-2 bg-white/5 border border-white/10 px-4 py-2 rounded-full text-xs text-slate-400">
+            Engineered by <span className="font-bold text-white">Sayak Mondal</span> • Powered by AI/ML API & Featherless
           </div>
         </section>
 
-        {/* Workflow Section */}
-        <section id="how-it-works" className="max-w-7xl mx-auto px-6 mb-40">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-5xl font-bold mb-4">Contract review, reimagined.</h2>
-            <p className="text-gray-400 text-lg">From upload to executive summary in under 5 seconds.</p>
-          </div>
-
-          <div className="grid md:grid-cols-4 gap-8">
+        {/* Core Capabilities Strip */}
+        <section className="max-w-6xl mx-auto px-6 mb-24 border-y border-white/5 py-10">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
             {[
-              { icon: FileText, title: 'Upload Contract', desc: 'Securely upload PDF or Word documents instantly.' },
-              { icon: BrainCircuit, title: 'AI Analysis', desc: 'Our LLMs extract clauses and context automatically.' },
-              { icon: ShieldAlert, title: 'Risk Detection', desc: 'Hidden pitfalls are flagged and scored by severity.' },
-              { icon: CheckCircle2, title: 'Summary Generated', desc: 'Get an executive brief ready for stakeholders.' }
-            ].map((step, i) => (
-              <motion.div 
-                key={i}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: i * 0.15 }}
-                className="relative p-6 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors"
-              >
-                <div className="w-12 h-12 rounded-xl bg-indigo-500/20 flex items-center justify-center mb-6 border border-indigo-500/30">
-                  <step.icon size={24} className="text-indigo-400" />
+              { value: 'PDF → QR', label: 'Dynamic Password & Expiry Links' },
+              { value: '4 Agents', label: 'Extract, Risk, Rewrite & Brief' },
+              { value: '6+ Tools', label: 'Merge, Split, Compress & More' },
+              { value: 'Zero Keys', label: 'Built-In Watermark-Free Viewer' },
+            ].map((item) => (
+              <div key={item.value}>
+                <div className="text-2xl md:text-3xl font-black bg-clip-text text-transparent bg-gradient-to-b from-white to-slate-400 mb-1">
+                  {item.value}
                 </div>
-                <h3 className="text-xl font-bold mb-2">{step.title}</h3>
-                <p className="text-sm text-gray-400">{step.desc}</p>
-                
-                {/* Connector Line (hidden on mobile) */}
-                {i < 3 && (
-                  <div className="hidden md:block absolute top-1/2 -right-4 w-8 h-px bg-gradient-to-r from-indigo-500/50 to-transparent" />
-                )}
-              </motion.div>
+                <div className="text-xs text-slate-400 font-medium">{item.label}</div>
+              </div>
             ))}
           </div>
         </section>
 
-        {/* AI Agents Section */}
-        <section id="agents" className="max-w-7xl mx-auto px-6 mb-40">
-          <div className="grid md:grid-cols-2 gap-16 items-center">
-            <div>
-              <h2 className="text-3xl md:text-5xl font-bold mb-6">A full legal team <br /> in your browser.</h2>
-              <p className="text-lg text-gray-400 mb-8 leading-relaxed">
-                Our autonomous AI agents work together to process your documents. 
-                They extract data, identify risks, and draft summaries perfectly in sync.
+        {/* Features Grid */}
+        <section id="features" className="max-w-7xl mx-auto px-6 mb-28">
+          <div className="text-center mb-14">
+            <h2 className="text-3xl md:text-5xl font-extrabold mb-4">Everything you need for PDFs.</h2>
+            <p className="text-slate-400 text-base md:text-lg max-w-2xl mx-auto">
+              One cohesive suite combining visual editing, professional conversion utilities, dynamic QR sharing, and AI legal intelligence.
+            </p>
+          </div>
+          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-5">
+            {[
+              {
+                icon: QrCode,
+                color: 'text-cyan-400 bg-cyan-500/15 border-cyan-500/25',
+                title: 'Dynamic PDF-to-QR',
+                desc: 'Generate scannable PNG & SVG QR codes with custom colors, password lock, expiry dates, and real-time scan analytics.',
+              },
+              {
+                icon: FileEdit,
+                color: 'text-indigo-400 bg-indigo-500/15 border-indigo-500/25',
+                title: 'Built-In PDF Editor',
+                desc: 'Thumbnails, search, rotate, draw, highlight, text boxes, e-signatures, QR stamps, and watermark export with no license key.',
+              },
+              {
+                icon: ShieldAlert,
+                color: 'text-rose-400 bg-rose-500/15 border-rose-500/25',
+                title: 'AI Contract Audits',
+                desc: 'Automatically score risky clauses, draft safer negotiation rewrites, compare contracts, and export multi-page PDF reports.',
+              },
+              {
+                icon: Wrench,
+                color: 'text-purple-400 bg-purple-500/15 border-purple-500/25',
+                title: 'Complete PDF Toolkit',
+                desc: 'Merge multiple files, split by page range, compress streams, watermark, convert PNG/JPG to PDF, and reorder/rotate pages.',
+              },
+            ].map((f) => (
+              <div key={f.title} className="p-6 rounded-2xl bg-white/[0.04] border border-white/10 hover:border-indigo-400/40 transition-colors">
+                <div className={`w-11 h-11 rounded-xl border flex items-center justify-center mb-5 ${f.color}`}>
+                  <f.icon size={20} />
+                </div>
+                <h3 className="text-lg font-bold mb-2">{f.title}</h3>
+                <p className="text-sm text-slate-400 leading-relaxed">{f.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Dedicated PDF-to-QR Showcase */}
+        <section id="qr-showcase" className="max-w-6xl mx-auto px-6 mb-28">
+          <div className="rounded-3xl border border-white/10 bg-gradient-to-br from-indigo-950/60 via-[#0d111a] to-cyan-950/40 p-8 md:p-12 grid md:grid-cols-2 gap-10 items-center">
+            <div className="space-y-5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-xs font-bold text-cyan-300">
+                <QrCode size={13} /> Flagship Module
+              </div>
+              <h2 className="text-3xl md:text-4xl font-extrabold leading-tight">
+                Share any PDF with a single scan.
+              </h2>
+              <p className="text-slate-300 text-sm md:text-base leading-relaxed">
+                Upload a brochure, resume, invoice, or contract and get a persistent, mobile-ready QR code immediately. Control access anytime without reprinting a single page.
               </p>
-              
-              <div className="space-y-4">
-                {[
-                  { name: 'Extractor Agent', desc: 'Reads and understands contract structures.' },
-                  { name: 'Risk Agent', desc: 'Detects legal and business liabilities.' },
-                  { name: 'Negotiation Agent', desc: 'Suggests safer clause alternatives.' },
-                  { name: 'Summary Agent', desc: 'Creates executive-level briefs.' },
-                ].map((agent, i) => (
-                  <div 
-                    key={i}
-                    onClick={() => setActiveAgent(i)}
-                    className={`p-4 rounded-xl border cursor-pointer transition-all duration-300 ${
-                      activeAgent === i 
-                      ? 'bg-indigo-500/10 border-indigo-500/50 shadow-[0_0_30px_-5px_rgba(99,102,241,0.3)]' 
-                      : 'bg-white/5 border-white/10 hover:bg-white/10'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className={`font-semibold ${activeAgent === i ? 'text-indigo-400' : 'text-white'}`}>{agent.name}</h4>
-                        <p className="text-sm text-gray-500 mt-1">{agent.desc}</p>
-                      </div>
-                      <ChevronRight size={20} className={activeAgent === i ? 'text-indigo-400' : 'text-gray-600'} />
-                    </div>
-                  </div>
-                ))}
+              <ul className="space-y-2.5 text-sm text-slate-200">
+                <li className="flex items-center gap-2.5"><Lock size={15} className="text-indigo-400" /> Password-protected links with scrypt hashing</li>
+                <li className="flex items-center gap-2.5"><Download size={15} className="text-cyan-400" /> High-res PNG (1024px), SVG vector &amp; embedded PDF stamp</li>
+                <li className="flex items-center gap-2.5"><BarChart3 size={15} className="text-emerald-400" /> Real-time scan counts, devices, browsers &amp; OS logs</li>
+              </ul>
+              <button
+                onClick={() => goTo('qr')}
+                className="px-6 py-3 rounded-xl bg-white text-black font-bold text-sm hover:scale-105 transition-transform inline-flex items-center gap-2"
+              >
+                Open PDF-to-QR Studio <ArrowRight size={16} />
+              </button>
+            </div>
+            <div className="flex items-center justify-center">
+              <div className="bg-white p-6 rounded-3xl shadow-2xl border border-slate-200 text-slate-900 max-w-xs w-full text-center space-y-3">
+                <div className="aspect-square rounded-2xl bg-slate-950 p-4 grid grid-cols-5 grid-rows-5 gap-1.5">
+                  {[
+                    1,1,1,0,1,
+                    1,0,1,1,0,
+                    1,1,1,0,1,
+                    0,1,0,1,1,
+                    1,0,1,1,1,
+                  ].map((on, i) => (
+                    <div key={i} className={`rounded-sm ${on ? 'bg-white' : 'bg-indigo-500/20'}`} />
+                  ))}
+                </div>
+                <div className="font-extrabold text-sm">Dynamic QR Gateway</div>
+                <div className="text-xs text-slate-500">Mobile-friendly viewer • Pause or expire anytime</div>
               </div>
             </div>
-            
-            <div className="relative aspect-square rounded-3xl bg-gradient-to-br from-[#12141D] to-[#0A0A0B] border border-white/10 flex items-center justify-center p-8 overflow-hidden shadow-2xl">
-              <div className="absolute inset-0 bg-[url('/noise.png')] opacity-5" />
-              
+          </div>
+        </section>
+
+        {/* Live AI Demo Preview */}
+        <section id="live-demo" className="max-w-6xl mx-auto px-6 mb-28">
+          <div className="relative rounded-2xl border border-white/10 bg-[#0d1017] shadow-2xl overflow-hidden">
+            <div className="h-11 border-b border-white/10 flex items-center px-4 gap-2 bg-[#141822]">
+              <div className="flex gap-1.5">
+                <div className="w-2.5 h-2.5 rounded-full bg-red-500/80" />
+                <div className="w-2.5 h-2.5 rounded-full bg-amber-500/80" />
+                <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
+              </div>
+              <div className="mx-auto px-4 h-6 bg-white/5 rounded-md flex items-center text-[11px] text-slate-400">
+                PDF OS Workspace Preview
+              </div>
+            </div>
+            <div className="p-8 md:p-10 relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-full h-0.5 bg-gradient-to-r from-transparent via-indigo-500 to-transparent animate-scan" />
+              <div className="max-w-3xl mx-auto space-y-5">
+                <div className="p-5 rounded-xl border border-rose-500/25 bg-rose-500/10">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="font-bold text-rose-300 text-sm">Critical Risk Detected</span>
+                    <span className="text-xs text-slate-400">Auto-Renewal Clause</span>
+                  </div>
+                  <p className="text-sm text-slate-200 mb-3">
+                    &ldquo;The agreement shall automatically renew for successive terms of three (3) years unless terminated with 90 days written notice.&rdquo;
+                  </p>
+                  <div className="p-3 bg-black/40 rounded-lg border border-white/5 text-xs text-slate-300">
+                    <span className="text-indigo-300 font-bold">AI Proposed Rewrite:</span> Cap renewal at 1 year and reduce written notice period to 30 days.
+                  </div>
+                </div>
+                <div className="p-5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="font-bold text-emerald-300 text-sm">Dynamic QR Generated</div>
+                    <p className="text-xs text-slate-300 mt-1">Shareable viewer link with password lock &amp; live scan tracking ready.</p>
+                  </div>
+                  <CheckCircle2 size={24} className="text-emerald-400 shrink-0" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* How it works */}
+        <section id="how-it-works" className="max-w-7xl mx-auto px-6 mb-28">
+          <div className="text-center mb-12">
+            <h2 className="text-3xl md:text-5xl font-extrabold mb-3">Simple 4-step workflow.</h2>
+            <p className="text-slate-400">From raw PDF to edited, analyzed, and QR-shared in under a minute.</p>
+          </div>
+          <div className="grid md:grid-cols-4 gap-6">
+            {[
+              { icon: FileText, title: 'Upload PDF', desc: 'Drop any contract, brochure, or scanned PDF (OCR fallback built in).' },
+              { icon: BrainCircuit, title: 'Edit or Analyze', desc: 'Annotate & e-sign visually or launch multi-agent AI risk review.' },
+              { icon: QrCode, title: 'Convert to QR', desc: 'Customize colors, password lock, expiry date, and embed directly.' },
+              { icon: CheckCircle2, title: 'Share & Track', desc: 'Download PNG/SVG/PDF and monitor real-time scan analytics.' },
+            ].map((step, i) => (
+              <div key={step.title} className="p-6 rounded-2xl bg-white/[0.04] border border-white/10">
+                <div className="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center mb-5 text-indigo-400">
+                  <step.icon size={20} />
+                </div>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-indigo-400 mb-1">Step {i + 1}</div>
+                <h3 className="text-lg font-bold mb-1.5">{step.title}</h3>
+                <p className="text-sm text-slate-400">{step.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* AI Agents */}
+        <section id="agents" className="max-w-7xl mx-auto px-6 mb-28">
+          <div className="grid md:grid-cols-2 gap-12 items-center">
+            <div className="space-y-4">
+              <h2 className="text-3xl md:text-5xl font-extrabold mb-3">A legal review team in your browser.</h2>
+              <p className="text-slate-400 mb-6">
+                Four specialized agents extract structure, score clause risks, propose fair redlines, and write executive briefs.
+              </p>
+              {[
+                { name: 'Extractor Agent', desc: 'Extracts contract type, parties, dates, and clauses (with Tesseract OCR fallback).' },
+                { name: 'Risk Agent', desc: 'Combines deterministic legal rules with LLM nuance scoring.' },
+                { name: 'Negotiation Agent', desc: 'Drafts balanced rewrites for High & Critical risk clauses.' },
+                { name: 'Summary Agent', desc: 'Produces concise executive summaries ready to export as PDF.' },
+              ].map((agent, i) => (
+                <button
+                  key={agent.name}
+                  onClick={() => setActiveAgent(i)}
+                  className={`w-full text-left p-4 rounded-xl border transition-all flex items-center justify-between ${
+                    activeAgent === i
+                      ? 'bg-indigo-500/15 border-indigo-500/50'
+                      : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <div>
+                    <div className={`font-bold text-sm ${activeAgent === i ? 'text-indigo-300' : 'text-white'}`}>{agent.name}</div>
+                    <div className="text-xs text-slate-400 mt-0.5">{agent.desc}</div>
+                  </div>
+                  <ChevronRight size={18} className={activeAgent === i ? 'text-indigo-400' : 'text-slate-600'} />
+                </button>
+              ))}
+            </div>
+            <div className="rounded-3xl bg-gradient-to-br from-[#121623] to-[#090b10] border border-white/10 p-10 flex items-center justify-center min-h-[300px]">
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeAgent}
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 1.05 }}
-                  transition={{ duration: 0.3 }}
-                  className="relative z-10 w-full max-w-sm will-change-transform"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="w-full max-w-sm bg-[#161b28] rounded-2xl p-6 border border-white/10 space-y-4"
                 >
-                  <div className="p-1 rounded-2xl bg-gradient-to-b from-white/10 to-transparent">
-                    <div className="bg-[#1A1D24] rounded-xl p-6 border border-white/5 shadow-2xl">
-                      <div className="flex items-center gap-3 mb-6">
-                        <div className="w-10 h-10 rounded-full bg-indigo-500/20 flex items-center justify-center animate-pulse">
-                          <Zap size={20} className="text-indigo-400" />
-                        </div>
-                        <div>
-                          <div className="text-sm text-gray-400">Processing Status</div>
-                          <div className="font-semibold text-green-400">Agent Active</div>
-                        </div>
-                      </div>
-                      
-                      <div className="space-y-3">
-                        <div className="h-2 w-full bg-white/5 rounded overflow-hidden relative">
-                          <motion.div 
-                            initial={{ width: 0 }}
-                            animate={{ width: "100%" }}
-                            transition={{ duration: 2, repeat: Infinity }}
-                            className="absolute top-0 left-0 h-full bg-indigo-500" 
-                          />
-                        </div>
-                        <div className="h-2 w-3/4 bg-white/5 rounded" />
-                        <div className="h-2 w-5/6 bg-white/5 rounded" />
-                      </div>
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-indigo-500/20 flex items-center justify-center">
+                      <Zap size={18} className="text-indigo-400" />
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-400">Pipeline Stage {activeAgent + 1} / 4</div>
+                      <div className="font-bold text-emerald-400 text-sm">Ready in Backend</div>
                     </div>
                   </div>
-                  
-                  {/* Backdrop Glow Optimized */}
-                  <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] bg-[radial-gradient(circle,rgba(99,102,241,0.2)_0%,transparent_60%)] -z-10 pointer-events-none" />
+                  <div className="h-2 w-full bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 rounded-full transition-all duration-500"
+                      style={{ width: `${(activeAgent + 1) * 25}%` }}
+                    />
+                  </div>
                 </motion.div>
               </AnimatePresence>
             </div>
           </div>
         </section>
 
-        {/* Final CTA */}
-        <section className="max-w-5xl mx-auto px-6 mb-32">
-          <div className="relative rounded-3xl overflow-hidden">
-            {/* Background Image / Gradient */}
-            <div className="absolute inset-0 bg-gradient-to-br from-indigo-900 to-purple-900 opacity-50" />
-            <div className="absolute top-0 right-0 w-[150%] h-[150%] -translate-y-1/2 translate-x-1/4 bg-[radial-gradient(circle,rgba(255,255,255,0.05)_0%,transparent_50%)] pointer-events-none" />
-            
-            <div className="relative z-10 p-12 md:p-20 text-center border border-white/10 rounded-3xl bg-white/5 backdrop-blur-sm">
-              <h2 className="text-4xl md:text-6xl font-bold mb-6">Stop signing blindly.</h2>
-              <p className="text-xl text-gray-300 mb-10 max-w-2xl mx-auto">
-                Join thousands of professionals saving hours of manual review and protecting themselves from hidden liabilities.
-              </p>
-              <button 
-                onClick={() => router.push('/dashboard')}
-                className="px-10 py-5 bg-white text-black rounded-full font-bold text-lg hover:scale-105 transition-transform active:scale-95 shadow-[0_0_40px_-10px_rgba(255,255,255,0.5)]"
+        {/* CTA */}
+        <section className="max-w-5xl mx-auto px-6 mb-24">
+          <div className="rounded-3xl border border-white/10 bg-gradient-to-br from-indigo-900/50 to-purple-900/40 p-12 text-center space-y-6">
+            <h2 className="text-3xl md:text-5xl font-extrabold">Ready to work smarter with PDFs?</h2>
+            <p className="text-slate-300 max-w-xl mx-auto">
+              Jump straight into the workspace—no account setup required.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                onClick={() => goTo('documents')}
+                className="px-8 py-4 bg-white text-black rounded-full font-bold text-base hover:scale-105 transition-transform"
               >
-                Start Analyzing Contracts
+                Launch PDF OS
+              </button>
+              <button
+                onClick={() => goTo('qr')}
+                className="px-8 py-4 bg-white/10 border border-white/15 text-white rounded-full font-bold text-base hover:bg-white/20 transition-colors"
+              >
+                Create a PDF QR Code
               </button>
             </div>
           </div>
@@ -429,29 +428,40 @@ export default function LandingPage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-white/5 bg-[#0A0A0B] py-12 relative z-10">
-        <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex items-center gap-2 font-bold text-xl">
-            <Scale size={18} className="text-indigo-400" />
-            PDF<span className="text-gray-500">OS</span>
+      <footer className="border-t border-white/5 bg-[#07090d] py-10 relative z-10">
+        <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-2 font-extrabold text-base">
+            <Scale size={16} className="text-indigo-400" />
+            PDF<span className="text-slate-500">OS</span>
           </div>
-          
-          <div className="flex flex-col items-center gap-1">
-            <div className="text-gray-500 text-sm">
-              © 2026 PDF OS Intelligence. All rights reserved.
-            </div>
-            <div className="text-xs text-gray-600 flex items-center gap-1.5 mt-1">
-              <Sparkles size={12} className="text-indigo-500/70" />
-              Built from scratch by <span className="font-medium text-gray-300">Sayak Mondal</span>
-            </div>
+          <div className="text-xs text-slate-500">
+            © {new Date().getFullYear()} PDF OS • Built by <span className="text-slate-300 font-semibold">Sayak Mondal</span>
           </div>
-          <div className="flex gap-6 text-sm text-gray-500">
-            <a href="#" className="hover:text-white transition-colors">Privacy</a>
-            <a href="#" className="hover:text-white transition-colors">Terms</a>
-            <a href="#" className="hover:text-white transition-colors">Security</a>
+          <div className="flex gap-5 text-xs text-slate-400">
+            <button onClick={() => setLegalModal('privacy')} className="hover:text-white transition-colors">Privacy</button>
+            <button onClick={() => setLegalModal('terms')} className="hover:text-white transition-colors">Terms</button>
+            <button onClick={() => setLegalModal('security')} className="hover:text-white transition-colors">Security</button>
           </div>
         </div>
       </footer>
+
+      {/* Legal Modal */}
+      {legalModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setLegalModal(null)}>
+          <div className="max-w-md w-full rounded-2xl bg-[#0f172a] border border-white/10 p-6 space-y-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white">{LEGAL_MODAL_COPY[legalModal].title}</h3>
+              <button onClick={() => setLegalModal(null)} className="text-slate-400 hover:text-white p-1">
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-sm text-slate-300 leading-relaxed">{LEGAL_MODAL_COPY[legalModal].body}</p>
+            <button onClick={() => setLegalModal(null)} className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

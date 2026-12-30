@@ -1,0 +1,262 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id            String            @id @default(uuid())
+  email         String            @unique
+  name          String?
+  avatarUrl     String?
+  role          String            @default("MEMBER")
+  plan          String            @default("FREE")
+  stripeCustId  String?           @unique
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  documents     Document[]        @relation("UserDocuments")
+  sharedDocs    SharedDocument[]
+  signatures    SavedSignature[]
+  activities    ActivityLog[]
+  workspaces    WorkspaceMember[]
+  workflows     Workflow[]
+}
+
+model Workspace {
+  id            String            @id @default(uuid())
+  name          String
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  members       WorkspaceMember[]
+  documents     Document[]
+}
+
+model WorkspaceMember {
+  id            String      @id @default(uuid())
+  workspaceId   String
+  userId        String
+  role          String      @default("MEMBER")
+  workspace     Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Document {
+  id            String            @id @default(uuid())
+  title         String
+  fileUrl       String
+  fileSize      Int
+  pageCount     Int?
+  storageType   String            @default("local") // "local" | "database" | "supabase"
+  storageKey    String?
+  fileBytes     Bytes?
+  isStarred     Boolean           @default(false)
+  ownerId       String
+  workspaceId   String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  owner         User              @relation("UserDocuments", fields: [ownerId], references: [id], onDelete: Cascade)
+  workspace     Workspace?        @relation(fields: [workspaceId], references: [id])
+  collaborators SharedDocument[]
+  annotations   Annotation[]
+  versions      DocumentVersion[]
+  qrAnalytics   QrIntelligence[]
+  signatures    DocSignature[]
+  chunks        DocumentChunk[]
+  graphNodes    GraphNode[]
+  contractAnalysis ContractAnalysis?
+}
+
+model SharedDocument {
+  id            String      @id @default(uuid())
+  documentId    String
+  userId        String
+  canEdit       Boolean     @default(false)
+  document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DocumentVersion {
+  id            String      @id @default(uuid())
+  documentId    String
+  versionNumber Int
+  fileUrl       String
+  changeSummary String?
+  createdById   String
+  createdAt     DateTime    @default(now())
+  document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+model Annotation {
+  id            String      @id @default(uuid())
+  documentId    String
+  pageIndex     Int
+  type          String
+  data          String
+  authorId      String
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+model SavedSignature {
+  id            String      @id @default(uuid())
+  userId        String
+  type          String
+  signatureData String
+  isDefault     Boolean     @default(false)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DocSignature {
+  id            String      @id @default(uuid())
+  documentId    String
+  signerEmail   String
+  status        String
+  signedAt      DateTime?
+  signatureData String?
+  token         String      @unique
+  document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+model QrIntelligence {
+  id            String      @id @default(uuid())
+  documentId    String
+  qrToken       String      @unique
+  label         String?
+  pageIndex     Int?
+  redirectUrl   String
+  scanCount     Int         @default(0)
+  isActive      Boolean     @default(true)
+  expiresAt     DateTime?
+  passwordHash  String?
+  fgColor       String      @default("#0f172a")
+  bgColor       String      @default("#ffffff")
+  errorLevel    String      @default("M")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @default(now()) @updatedAt
+  scans         QrScan[]
+  document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+model QrScan {
+  id               String          @id @default(uuid())
+  qrIntelligenceId String
+  scannedAt        DateTime        @default(now())
+  device           String?
+  browser          String?
+  os               String?
+  userAgent        String?
+  location         String?
+  country          String?
+  qrIntelligence   QrIntelligence  @relation(fields: [qrIntelligenceId], references: [id], onDelete: Cascade)
+}
+
+model DocumentChunk {
+  id            String      @id @default(uuid())
+  documentId    String
+  pageIndex     Int
+  content       String
+  createdAt     DateTime    @default(now())
+  document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+model GraphNode {
+  id            String      @id @default(uuid())
+  documentId    String
+  label         String
+  type          String
+  metadata      String?
+  document      Document    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  edgesFrom     GraphEdge[] @relation("EdgeSource")
+  edgesTo       GraphEdge[] @relation("EdgeTarget")
+}
+
+model GraphEdge {
+  id            String      @id @default(uuid())
+  sourceId      String
+  targetId      String
+  relation      String
+  weight        Float       @default(1.0)
+  source        GraphNode   @relation("EdgeSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  target        GraphNode   @relation("EdgeTarget", fields: [targetId], references: [id], onDelete: Cascade)
+}
+
+model Workflow {
+  id            String            @id @default(uuid())
+  name          String
+  triggerType   String
+  triggerConfig String?
+  isEnabled     Boolean           @default(true)
+  ownerId       String
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  user          User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  actions       WorkflowAction[]
+  runs          WorkflowRun[]
+}
+
+model WorkflowAction {
+  id            String      @id @default(uuid())
+  workflowId    String
+  actionType    String
+  actionConfig  String
+  order         Int
+  workflow      Workflow    @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+}
+
+model WorkflowRun {
+  id            String      @id @default(uuid())
+  workflowId    String
+  status        String
+  startedAt     DateTime    @default(now())
+  endedAt       DateTime?
+  logs          String?
+  workflow      Workflow    @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+}
+
+model ActivityLog {
+  id            String      @id @default(uuid())
+  userId        String
+  action        String
+  details       String?
+  timestamp     DateTime    @default(now())
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ContractAnalysis {
+  id                 String         @id @default(uuid())
+  documentId         String         @unique
+  contractType       String?
+  parties            String?
+  dates              String?
+  analysisStatus     String         @default("PENDING")
+  progressPercentage Int            @default(0)
+  errorMessage       String?
+  startedAt          DateTime       @default(now())
+  completedAt        DateTime?
+  document           Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  clauses            Clause[]
+  executiveSummary   String?
+}
+
+model Clause {
+  id                 String             @id @default(uuid())
+  contractAnalysisId String
+  type               String
+  title              String?
+  text               String
+  page               Int
+  confidence         Float
+  riskScore          Int?
+  riskSeverity       String?
+  businessImpact     String?
+  recommendation     String?
+  proposedRewrite    String?
+  rewriteExplanation String?
+  acceptedRewrite    String?
+  rewriteStatus      String?
+  contractAnalysis   ContractAnalysis   @relation(fields: [contractAnalysisId], references: [id], onDelete: Cascade)
+}
