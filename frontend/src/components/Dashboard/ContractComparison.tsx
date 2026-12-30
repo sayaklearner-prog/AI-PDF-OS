@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { useEditorStore } from '../../store/editorStore';
 import { ArrowRightLeft, AlertTriangle, Loader2 } from 'lucide-react';
+import { trackPendoEvent } from '../../lib/pendo';
 
 interface ComparisonDeviation {
   clauseTitle: string;
@@ -48,8 +49,21 @@ export const ContractComparison = () => {
         }),
       });
       setResult(data);
+      trackPendoEvent("contract_comparison_executed", {
+        baseDocumentId: baseDocId,
+        targetDocumentId: targetDocId,
+        overallSimilarityScore: data.overallSimilarityScore,
+        deviationCount: data.deviations?.length || 0,
+        missingClausesCount: data.missingClauses?.length || 0,
+        success: true,
+      });
     } catch (e: any) {
       setError(e?.message || 'Comparison failed. Ensure both contracts have completed AI analysis.');
+      trackPendoEvent("contract_comparison_executed", {
+        baseDocumentId: baseDocId,
+        targetDocumentId: targetDocId,
+        success: false,
+      });
     } finally {
       setLoading(false);
     }

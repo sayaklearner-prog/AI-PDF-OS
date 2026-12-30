@@ -31,6 +31,7 @@ import { ExecutiveSummary } from '../../components/Dashboard/ExecutiveSummary';
 import { ContractDashboard } from '../../components/Dashboard/ContractDashboard';
 import { ClauseExplorer } from '../../components/Dashboard/ClauseExplorer';
 import { ContractComparison } from '../../components/Dashboard/ContractComparison';
+import { trackPendoEvent } from '../../lib/pendo';
 
 export default function DashboardPage() {
   const {
@@ -156,6 +157,9 @@ export default function DashboardPage() {
         body: JSON.stringify({ token: qrToken }),
       })
         .then(() => {
+          trackPendoEvent("qr_code_scan_registered", {
+            qrToken,
+          });
           toast.success('QR Scan Registered', `Token ${qrToken} logged.`);
         })
         .catch(() => {});

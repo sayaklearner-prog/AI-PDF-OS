@@ -4,6 +4,7 @@ import React, { useState, useRef } from 'react';
 import { useEditorStore } from '../../store/editorStore';
 import { PenTool, Type, Upload, Trash2, Check, X } from 'lucide-react';
 import { toast } from '../UI/Toast';
+import { trackPendoEvent } from '../../lib/pendo';
 
 interface SignaturePadProps {
   onClose: () => void;
@@ -81,6 +82,9 @@ export default function SignaturePad({ onClose, onSaved }: SignaturePadProps) {
     }
     const dataUrl = canvas.toDataURL('image/png');
     addSignature({ dataUrl, type: 'draw' });
+    trackPendoEvent("signature_created", {
+      signatureType: 'draw',
+    });
     onSaved?.(dataUrl);
     onClose();
   };
@@ -107,6 +111,10 @@ export default function SignaturePad({ onClose, onSaved }: SignaturePadProps) {
     }
     const dataUrl = canvas.toDataURL('image/png');
     addSignature({ dataUrl, type: 'type' });
+    trackPendoEvent("signature_created", {
+      signatureType: 'type',
+      selectedFont,
+    });
     onSaved?.(dataUrl);
     onClose();
   };
@@ -265,6 +273,10 @@ export default function SignaturePad({ onClose, onSaved }: SignaturePadProps) {
                     reader.onload = (ev) => {
                       const dataUrl = ev.target?.result as string;
                       addSignature({ dataUrl, type: 'upload' });
+                      trackPendoEvent("signature_uploaded", {
+                        fileType: file.type,
+                        fileName: file.name,
+                      });
                       onSaved?.(dataUrl);
                       onClose();
                     };

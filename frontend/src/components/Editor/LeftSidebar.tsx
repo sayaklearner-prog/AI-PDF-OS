@@ -23,6 +23,7 @@ import {
 import ChatSidebar from '../AI/ChatSidebar';
 import SidebarSummary from '../Dashboard/SidebarSummary';
 import { motion } from 'framer-motion';
+import { trackPendoEvent } from '../../lib/pendo';
 
 export default function LeftSidebar() {
   const {
@@ -108,8 +109,20 @@ export default function LeftSidebar() {
         scanCount: data.campaign?.scanCount ?? 0,
         isActive: true,
       });
+      trackPendoEvent("document_published_to_qr", {
+        documentId: currentDocument.id,
+        documentTitle: currentDocument.title,
+        qrToken: data.token,
+        redirectUrl: data.redirectUrl || data.scanUrl,
+        success: true,
+      });
       toast.success('QR code generated!', 'Your PDF now has a live scannable link.');
     } catch (error: any) {
+      trackPendoEvent("document_published_to_qr", {
+        documentId: currentDocument.id,
+        documentTitle: currentDocument.title,
+        success: false,
+      });
       const msg = error?.message || 'Failed to publish document to QR.';
       setErrorMsg(msg);
       toast.error('QR generation failed', msg);

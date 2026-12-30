@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../../store/editorStore';
 import { X, Eye, Droplets, Trash2 } from 'lucide-react';
+import { trackPendoEvent } from '../../lib/pendo';
 
 export default function WatermarkModal() {
   const { currentDocument, currentPage, watermarkConfig, setWatermarkConfig } = useEditorStore();
@@ -50,7 +51,20 @@ export default function WatermarkModal() {
   if (!watermarkConfig.showModal) return null;
 
   const handleCancel = () => setWatermarkConfig({ ...initialConfig.current, showModal: false });
-  const handleApply = () => setWatermarkConfig({ showModal: false });
+  const handleApply = () => {
+    trackPendoEvent("watermark_applied", {
+      watermarkText: watermarkConfig.text,
+      fontFamily: watermarkConfig.fontFamily,
+      fontSize: watermarkConfig.fontSize,
+      color: watermarkConfig.color,
+      opacity: watermarkConfig.opacity,
+      rotation: watermarkConfig.rotation,
+      scale: watermarkConfig.scale,
+      location: watermarkConfig.location,
+      documentId: currentDocument?.id,
+    });
+    setWatermarkConfig({ showModal: false });
+  };
   const handleRemove = () => setWatermarkConfig({ text: '', showModal: false });
 
   return (

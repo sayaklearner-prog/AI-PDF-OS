@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   Clock,
 } from 'lucide-react';
+import { trackPendoEvent } from '../../lib/pendo';
 
 export default function HomeDashboard({
   filterStarred = false,
@@ -59,6 +60,12 @@ export default function HomeDashboard({
     e.stopPropagation();
     try {
       await apiRequest(`/documents/${doc.id}`, { method: 'DELETE' });
+      trackPendoEvent("document_deleted", {
+        documentId: doc.id,
+        documentTitle: doc.title,
+        documentPageCount: doc.pageCount,
+        documentFileSize: doc.fileSize,
+      });
       setDocumentsList(documentsList.filter((d) => d.id !== doc.id));
       toast.success('Document deleted', doc.title);
     } catch (err: any) {
@@ -80,7 +87,7 @@ export default function HomeDashboard({
     }
   };
 
-  const handleUploadFile = async (file: File | undefined) => {
+  const handleUploadFile = async (file: File | undefined, uploadMethod: string = 'file_picker') => {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
       toast.warning('PDF required', 'Please upload a valid .pdf file.');
@@ -99,6 +106,10 @@ export default function HomeDashboard({
       });
 
       if (autoAnalyze) {
+        trackPendoEvent("contract_analysis_triggered", {
+          documentId: created.id,
+          fileName: file.name,
+        });
         apiRequest(`/ai/contracts/${created.id}/analyze`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -108,6 +119,13 @@ export default function HomeDashboard({
 
       const fullDoc: PDFDocument = { ...created, fileData: ab };
       setDocumentsList([fullDoc, ...documentsList]);
+      trackPendoEvent("document_uploaded", {
+        documentId: created.id,
+        fileName: file.name,
+        fileSizeMB: Number((file.size / (1024 * 1024)).toFixed(2)),
+        pageCount: created.pageCount,
+        uploadMethod,
+      });
       toast.success(
         'PDF uploaded!',
         autoAnalyze ? 'AI analysis started in the background.' : 'Ready to edit or convert to QR.',
@@ -227,7 +245,7 @@ export default function HomeDashboard({
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDragging(false);
-                handleUploadFile(e.dataTransfer.files?.[0]);
+                handleUploadFile(e.dataTransfer.files?.[0], 'drag_drop');
               }}
               className={`p-7 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center text-center justify-center min-h-[190px] ${
                 isDragging
