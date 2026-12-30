@@ -20,7 +20,9 @@ import { PrismaService } from '../prisma.service';
 import { AuthGuard } from '../auth/auth.guard';
 import type { AuthenticatedRequest } from '../auth/auth.guard';
 
-declare var pendo: { trackAgent: (eventType: string, metadata: object) => void };
+declare const pendo: {
+  trackAgent: (eventType: string, metadata: object) => void;
+};
 
 @UseGuards(AuthGuard)
 @Controller('ai')
@@ -122,8 +124,8 @@ export class AiController {
 
     const conversationId = documentId;
 
-    pendo.trackAgent("prompt", {
-      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+    pendo.trackAgent('prompt', {
+      agentId: '5MAmB615fLf8YVF6Qc2K4d6JTh4',
       conversationId,
       messageId: randomUUID(),
       content: query,
@@ -134,12 +136,12 @@ export class AiController {
     if (relevantClauses.length === 0) {
       const result = await this.aiService.queryDocument(documentId, query);
 
-      pendo.trackAgent("agent_response", {
-        agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+      pendo.trackAgent('agent_response', {
+        agentId: '5MAmB615fLf8YVF6Qc2K4d6JTh4',
         conversationId,
         messageId: randomUUID(),
         content: result.reply,
-        modelUsed: "gpt-4o",
+        modelUsed: 'gpt-4o',
       });
 
       return result;
@@ -168,12 +170,12 @@ export class AiController {
       text: c.title || c.type || c.text.substring(0, 60),
     }));
 
-    pendo.trackAgent("agent_response", {
-      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+    pendo.trackAgent('agent_response', {
+      agentId: '5MAmB615fLf8YVF6Qc2K4d6JTh4',
       conversationId,
       messageId: randomUUID(),
       content: reply,
-      modelUsed: "gpt-4o",
+      modelUsed: 'gpt-4o',
     });
 
     return { reply, citations };
@@ -204,11 +206,11 @@ export class AiController {
       throw new NotFoundException('Clause not found');
     }
 
-    pendo.trackAgent("user_reaction", {
-      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+    pendo.trackAgent('user_reaction', {
+      agentId: '5MAmB615fLf8YVF6Qc2K4d6JTh4',
       conversationId: clause.contractAnalysis.documentId,
       messageId: clauseId,
-      content: "positive",
+      content: 'positive',
     });
 
     return this.prisma.clause.update({
@@ -230,11 +232,11 @@ export class AiController {
       throw new NotFoundException('Clause not found');
     }
 
-    pendo.trackAgent("user_reaction", {
-      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+    pendo.trackAgent('user_reaction', {
+      agentId: '5MAmB615fLf8YVF6Qc2K4d6JTh4',
       conversationId: clause.contractAnalysis.documentId,
       messageId: clauseId,
-      content: "negative",
+      content: 'negative',
     });
 
     return this.prisma.clause.update({
@@ -264,8 +266,8 @@ export class AiController {
   ) {
     await this.documentsService.getDocument(documentId, req.user.id);
 
-    pendo.trackAgent("prompt", {
-      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+    pendo.trackAgent('prompt', {
+      agentId: '5MAmB615fLf8YVF6Qc2K4d6JTh4',
       conversationId: documentId,
       messageId: randomUUID(),
       content: query,
@@ -273,12 +275,12 @@ export class AiController {
 
     const result = await this.aiService.queryDocument(documentId, query);
 
-    pendo.trackAgent("agent_response", {
-      agentId: "5MAmB615fLf8YVF6Qc2K4d6JTh4",
+    pendo.trackAgent('agent_response', {
+      agentId: '5MAmB615fLf8YVF6Qc2K4d6JTh4',
       conversationId: documentId,
       messageId: randomUUID(),
       content: result.reply,
-      modelUsed: "gpt-4o",
+      modelUsed: 'gpt-4o',
     });
 
     return result;
