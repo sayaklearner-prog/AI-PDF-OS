@@ -20,9 +20,14 @@ import {
   BarChart3,
   X,
   FileEdit,
+  LogIn,
+  UserPlus,
+  LogOut,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEditorStore } from '../store/editorStore';
+import { apiRequest, getAuthToken, clearAuthToken } from '../lib/api';
+import AuthModal from '../components/Auth/AuthModal';
 
 const LEGAL_MODAL_COPY: Record<'privacy' | 'terms' | 'security', { title: string; body: string }> = {
   privacy: {
@@ -44,14 +49,48 @@ export default function LandingPage() {
   const { setDashboardView } = useEditorStore();
   const [activeAgent, setActiveAgent] = useState(0);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | 'security' | null>(null);
+  const [authModal, setAuthModal] = useState<'login' | 'signup' | null>(null);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+  const [pendingView, setPendingView] = useState<'documents' | 'qr' | 'tools'>('documents');
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
+
+    const params = new URLSearchParams(window.location.search);
+    const authParam = params.get('auth');
+    if (authParam === 'login' || authParam === 'signup') {
+      setAuthModal(authParam);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    if (getAuthToken()) {
+      apiRequest<{ user: { email: string; name: string; role: string } }>('/auth/me')
+        .then((res) => setSignedInEmail(res.user.email))
+        .catch(() => {
+          clearAuthToken();
+          setSignedInEmail(null);
+        });
+    }
   }, []);
 
   const goTo = (view: 'documents' | 'qr' | 'tools' = 'documents') => {
+    setPendingView(view);
     setDashboardView(view);
-    router.push('/dashboard');
+    if (signedInEmail || getAuthToken()) {
+      router.push('/dashboard');
+    } else {
+      setAuthModal('signup');
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await apiRequest('/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    clearAuthToken();
+    setSignedInEmail(null);
   };
 
   return (
@@ -79,18 +118,40 @@ export default function LandingPage() {
             <a href="#agents" className="hover:text-white transition-colors">AI Agents</a>
           </div>
           <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => goTo('qr')}
-              className="hidden sm:flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-semibold text-white transition-colors"
-            >
-              <QrCode size={14} className="text-cyan-400" /> PDF to QR
-            </button>
-            <button
-              onClick={() => goTo('documents')}
-              className="px-5 py-2 rounded-full bg-white text-black text-xs font-bold hover:scale-105 transition-transform active:scale-95"
-            >
-              Open Dashboard
-            </button>
+            {signedInEmail ? (
+              <>
+                <span className="hidden sm:inline text-xs text-slate-400 truncate max-w-[180px]" title={signedInEmail}>
+                  {signedInEmail}
+                </span>
+                <button
+                  onClick={handleSignOut}
+                  className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-200 transition-colors"
+                >
+                  <LogOut size={13} /> Sign Out
+                </button>
+                <button
+                  onClick={() => goTo('documents')}
+                  className="px-5 py-2 rounded-full bg-white text-black text-xs font-bold hover:scale-105 transition-transform active:scale-95"
+                >
+                  Open Dashboard
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => setAuthModal('login')}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-white transition-colors"
+                >
+                  <LogIn size={13} /> Sign In
+                </button>
+                <button
+                  onClick={() => setAuthModal('signup')}
+                  className="flex items-center gap-1.5 px-5 py-2 rounded-full bg-white text-black text-xs font-bold hover:scale-105 transition-transform active:scale-95"
+                >
+                  <UserPlus size={13} /> Create Account
+                </button>
+              </>
+            )}
           </div>
         </div>
       </nav>
@@ -138,20 +199,42 @@ export default function LandingPage() {
             transition={{ duration: 0.6, delay: 0.24 }}
             className="flex flex-col sm:flex-row items-center justify-center gap-3.5"
           >
-            <button
-              onClick={() => goTo('documents')}
-              className="group px-8 py-4 bg-white text-black rounded-full font-bold text-base flex items-center gap-2 hover:scale-105 transition-all active:scale-95 shadow-[0_0_40px_-10px_rgba(255,255,255,0.4)]"
-            >
-              Launch Workspace
-              <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
-            </button>
-            <button
-              onClick={() => goTo('qr')}
-              className="px-8 py-4 bg-indigo-600/20 border border-indigo-400/30 hover:bg-indigo-600/30 text-white rounded-full font-bold text-base flex items-center gap-2 transition-colors"
-            >
-              <QrCode size={18} className="text-cyan-300" />
-              Convert PDF to QR
-            </button>
+            {signedInEmail ? (
+              <>
+                <button
+                  onClick={() => goTo('documents')}
+                  className="group px-8 py-4 bg-white text-black rounded-full font-bold text-base flex items-center gap-2 hover:scale-105 transition-all active:scale-95 shadow-[0_0_40px_-10px_rgba(255,255,255,0.4)]"
+                >
+                  Launch Workspace
+                  <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
+                </button>
+                <button
+                  onClick={() => goTo('qr')}
+                  className="px-8 py-4 bg-indigo-600/20 border border-indigo-400/30 hover:bg-indigo-600/30 text-white rounded-full font-bold text-base flex items-center gap-2 transition-colors"
+                >
+                  <QrCode size={18} className="text-cyan-300" />
+                  Convert PDF to QR
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => setAuthModal('signup')}
+                  className="group px-8 py-4 bg-white text-black rounded-full font-bold text-base flex items-center gap-2 hover:scale-105 transition-all active:scale-95 shadow-[0_0_40px_-10px_rgba(255,255,255,0.4)]"
+                >
+                  <UserPlus size={18} />
+                  Create Account
+                  <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
+                </button>
+                <button
+                  onClick={() => setAuthModal('login')}
+                  className="px-8 py-4 bg-indigo-600/20 border border-indigo-400/35 hover:bg-indigo-600/35 text-white rounded-full font-bold text-base flex items-center gap-2 transition-colors"
+                >
+                  <LogIn size={18} className="text-indigo-300" />
+                  Sign In
+                </button>
+              </>
+            )}
             <a
               href="#live-demo"
               className="px-6 py-4 bg-white/5 border border-white/10 text-white rounded-full font-semibold text-base flex items-center gap-2 hover:bg-white/10 transition-colors"
@@ -444,6 +527,19 @@ export default function LandingPage() {
           </div>
         </div>
       </footer>
+
+      {/* Auth Modal (Create Account / Sign In) */}
+      {authModal && (
+        <AuthModal
+          initialMode={authModal}
+          onClose={() => setAuthModal(null)}
+          onSuccess={() => {
+            setAuthModal(null);
+            setDashboardView(pendingView);
+            router.push('/dashboard');
+          }}
+        />
+      )}
 
       {/* Legal Modal */}
       {legalModal && (

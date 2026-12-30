@@ -13,14 +13,18 @@ import {
   Query,
   BadRequestException,
   NotFoundException,
+  UseGuards,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { DocumentsService, OrganizePageOp } from './documents.service';
 import { QrService } from '../qr/qr.service';
+import { AuthGuard } from '../auth/auth.guard';
+import type { AuthenticatedRequest } from '../auth/auth.guard';
 import type { Request, Response } from 'express';
 
 const UPLOAD_LIMITS = { limits: { fileSize: 50 * 1024 * 1024 } }; // 50 MB max
 
+@UseGuards(AuthGuard)
 @Controller('documents')
 export class DocumentsController {
   constructor(
@@ -29,14 +33,15 @@ export class DocumentsController {
   ) {}
 
   @Get()
-  async listDocuments() {
-    return this.documentsService.listDocuments();
+  async listDocuments(@Req() req: AuthenticatedRequest) {
+    return this.documentsService.listDocuments(req.user.id);
   }
 
   @Post('upload')
   @UseInterceptors(FilesInterceptor('files', 1, UPLOAD_LIMITS))
   async uploadFile(
     @UploadedFiles() files: Express.Multer.File[],
+    @Req() req: AuthenticatedRequest,
     @Body('title') title?: string,
     @Body('docId') docId?: string,
   ) {
@@ -48,6 +53,7 @@ export class DocumentsController {
       files[0].originalname,
       title,
       docId,
+      req.user.id,
     );
   }
 
@@ -178,7 +184,7 @@ export class DocumentsController {
     @Body('errorLevel') errorLevel: 'L' | 'M' | 'Q' | 'H',
     @Body('baseUrl') baseUrl: string,
     @Body('docId') existingDocId: string,
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {
     if (!files || files.length === 0) {
@@ -191,6 +197,7 @@ export class DocumentsController {
         files[0].originalname,
         label?.trim() ? undefined : files[0].originalname,
         existingDocId || undefined,
+        req.user.id,
       );
 
       const campaign = await this.qrService.createCampaign(
@@ -205,6 +212,7 @@ export class DocumentsController {
           baseUrl: baseUrl || null,
         },
         req,
+        req.user.id,
       );
 
       return res.json({
@@ -235,10 +243,10 @@ export class DocumentsController {
       caption?: string;
       baseUrl?: string;
     },
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {
-    const doc = await this.documentsService.getDocument(id);
+    const doc = await this.documentsService.getDocument(id, req.user.id);
     const pdfBuffer = await this.documentsService.getFileBuffer(id);
 
     let qrUrl: string;
@@ -248,7 +256,7 @@ export class DocumentsController {
 
     if (body.token) {
       const campaign = await this.qrService.getCampaignByToken(body.token);
-      if (campaign) {
+      if (campaign && campaign.document.ownerId === req.user.id) {
         const base = this.qrService.resolveBaseUrl(req, body.baseUrl);
         qrUrl = this.qrService.getCampaignScanUrl(campaign.qrToken, campaign.redirectUrl, base);
         fgColor = campaign.fgColor;
@@ -256,12 +264,13 @@ export class DocumentsController {
         errorLevel = (campaign.errorLevel as 'L' | 'M' | 'Q' | 'H') || 'M';
       } else {
         const base = this.qrService.resolveBaseUrl(req, body.baseUrl);
-        qrUrl = `${base}/qr/s/${body.token}`;
+        qrUrl = `${base}/q/${body.token}`;
       }
     } else {
       const campaign = await this.qrService.createCampaign(
         { documentId: id, label: doc.title, baseUrl: body.baseUrl || null },
         req,
+        req.user.id,
       );
       qrUrl = campaign.scanUrl;
     }
@@ -289,38 +298,39 @@ export class DocumentsController {
   }
 
   @Get(':id')
-  async getDocument(@Param('id') id: string) {
-    return this.documentsService.getDocument(id);
+  async getDocument(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.documentsService.getDocument(id, req.user.id);
   }
 
   @Patch(':id')
   async updateDocument(
     @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
     @Body() body: { title?: string; isStarred?: boolean },
   ) {
-    return this.documentsService.updateDocument(id, body);
+    return this.documentsService.updateDocument(id, body, req.user.id);
   }
 
   @Delete(':id')
-  async deleteDocument(@Param('id') id: string) {
-    return this.documentsService.deleteDocument(id);
+  async deleteDocument(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.documentsService.deleteDocument(id, req.user.id);
   }
 
   @Get(':id/view')
   async viewFile(
     @Param('id') id: string,
     @Query('download') download: string,
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {
     try {
-      const doc = await this.documentsService.getDocument(id).catch(() => null);
+      const doc = await this.documentsService.getDocument(id, req.user.id);
       const buffer = await this.documentsService.getFileBuffer(id);
       return this.documentsService.sendPdfWithRanges(
         req,
         res,
         buffer,
-        doc?.title || `${id}.pdf`,
+        doc.title || `${id}.pdf`,
         download === '1',
       );
     } catch (err) {

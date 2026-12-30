@@ -1,3 +1,5 @@
+const TOKEN_KEY = 'pdfos_auth_token';
+
 export function getApiUrl(): string {
   if (typeof window !== 'undefined') {
     const saved = window.localStorage.getItem('pdfos_api_url');
@@ -8,12 +10,55 @@ export function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 }
 
+export function getAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setAuthToken(token: string) {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearAuthToken() {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(TOKEN_KEY);
+}
+
+export async function authFetch(pathOrUrl: string, options?: RequestInit): Promise<Response> {
+  const url =
+    pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')
+      ? pathOrUrl
+      : `${getApiUrl()}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
+
+  const token = getAuthToken();
+  const headers = new Headers(options?.headers || {});
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const res = await fetch(url, { ...options, headers });
+
+  if (
+    res.status === 401 &&
+    token &&
+    typeof window !== 'undefined' &&
+    !pathOrUrl.includes('/auth/login') &&
+    !pathOrUrl.includes('/auth/register') &&
+    !pathOrUrl.includes('/auth/change-password')
+  ) {
+    clearAuthToken();
+    window.dispatchEvent(new CustomEvent('pdfos:auth-expired'));
+  }
+
+  return res;
+}
+
 export async function apiRequest<T = any>(
   path: string,
   options?: RequestInit,
 ): Promise<T> {
-  const url = `${getApiUrl()}${path.startsWith('/') ? path : `/${path}`}`;
-  const res = await fetch(url, options);
+  const res = await authFetch(path, options);
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {

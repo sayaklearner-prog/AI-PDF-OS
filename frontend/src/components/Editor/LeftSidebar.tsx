@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useEditorStore } from '../../store/editorStore';
-import { getApiUrl, apiRequest, copyToClipboard, triggerBlobDownload } from '../../lib/api';
+import { authFetch, apiRequest, copyToClipboard, triggerBlobDownload } from '../../lib/api';
 import { toast } from '../UI/Toast';
 import {
   QrCode,
@@ -142,7 +142,7 @@ export default function LeftSidebar() {
   const handleDownloadQr = async (format: 'png' | 'svg') => {
     if (!qrConfig.qrToken) return;
     try {
-      const res = await fetch(`${getApiUrl()}/qr/${qrConfig.qrToken}/image?format=${format}&size=1024`);
+      const res = await authFetch(`/qr/${qrConfig.qrToken}/image?format=${format}&size=1024`);
       if (!res.ok) throw new Error('Download failed');
       const blob = await res.blob();
       const safeName = (currentDocument?.title || 'document').replace(/\.pdf$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_');

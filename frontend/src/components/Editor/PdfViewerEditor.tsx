@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useEditorStore, CanvasItem, ToolType } from '../../store/editorStore';
-import { getApiUrl, triggerBlobDownload } from '../../lib/api';
+import { authFetch, triggerBlobDownload } from '../../lib/api';
 import { toast } from '../UI/Toast';
 import SignaturePad from './SignaturePad';
 import {
@@ -133,7 +133,7 @@ export default function PdfViewerEditor() {
         if (currentDocument.fileData && currentDocument.fileData.byteLength > 0) {
           bytes = new Uint8Array(currentDocument.fileData.slice(0));
         } else {
-          const res = await fetch(`${getApiUrl()}/documents/${currentDocument.id}/view`);
+          const res = await authFetch(`/documents/${currentDocument.id}/view`);
           if (!res.ok) {
             throw new Error(
               res.status === 404
@@ -327,7 +327,7 @@ export default function PdfViewerEditor() {
       const fd = new FormData();
       fd.append('files', file);
       fd.append('docId', currentDocument.id);
-      const res = await fetch(`${getApiUrl()}/documents/upload`, { method: 'POST', body: fd });
+      const res = await authFetch('/documents/upload', { method: 'POST', body: fd });
       if (!res.ok) throw new Error('Upload failed');
       setCurrentDocument({ ...currentDocument, fileData: ab, fileExists: true });
       toast.success('PDF restored', `${file.name} is ready to view and edit.`);

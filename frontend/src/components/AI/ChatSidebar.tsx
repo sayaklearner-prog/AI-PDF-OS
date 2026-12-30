@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useEditorStore, Message } from '../../store/editorStore';
-import { getApiUrl, apiRequest } from '../../lib/api';
+import { authFetch, apiRequest } from '../../lib/api';
 import { toast } from '../UI/Toast';
 import {
   Send,
@@ -74,7 +74,7 @@ export default function ChatSidebar() {
         if (currentDocument.fileData && currentDocument.fileData.byteLength > 0) {
           ab = currentDocument.fileData.slice(0);
         } else {
-          const r = await fetch(`${getApiUrl()}/documents/${currentDocument.id}/view`);
+          const r = await authFetch(`/documents/${currentDocument.id}/view`);
           if (!r.ok) return;
           ab = await r.arrayBuffer();
         }
