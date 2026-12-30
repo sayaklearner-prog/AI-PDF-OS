@@ -17,6 +17,8 @@ import {
   Trash2,
 } from 'lucide-react';
 
+const PENDO_AGENT_ID = 'O8aL-u1INXPjmICL6f_MCTWJYDs';
+
 export default function ChatSidebar() {
   const {
     aiMessagesByDoc,
@@ -49,6 +51,7 @@ export default function ChatSidebar() {
   const [isPaused, setIsPaused] = useState(false);
   const [speechRate, setSpeechRate] = useState(1.0);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const conversationIdRef = useRef(crypto.randomUUID());
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -115,14 +118,25 @@ export default function ChatSidebar() {
   const handleSend = async (queryOverride?: string) => {
     const userQuery = (queryOverride ?? input).trim();
     if (!userQuery || isAiGenerating) return;
+    const suggestedPrompt = queryOverride !== undefined;
 
     const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    addAiMessage(docId, {
+    const userMsg: Message = {
       id: `u-${Date.now()}`,
       sender: 'user',
       text: userQuery,
       timestamp: timeNow,
-    });
+    };
+    addAiMessage(docId, userMsg);
+    if (typeof pendo !== 'undefined') {
+      pendo.trackAgent("prompt", {
+        agentId: PENDO_AGENT_ID,
+        conversationId: conversationIdRef.current,
+        messageId: userMsg.id,
+        content: userQuery,
+        suggestedPrompt,
+      });
+    }
     if (!queryOverride) setInput('');
     setAiGenerating(true);
 
@@ -134,25 +148,43 @@ export default function ChatSidebar() {
       const pageNum = Math.max(1, match ? parseInt(match[1], 10) : 1);
       setCurrentPage(pageNum - 1);
       setActiveTab('editor');
-      addAiMessage(docId, {
+      const navMsg: Message = {
         id: `a-${Date.now()}`,
         sender: 'ai',
         text: `Navigated to **Page ${pageNum}**.`,
         timestamp: timeNow,
-      });
+      };
+      addAiMessage(docId, navMsg);
+      if (typeof pendo !== 'undefined') {
+        pendo.trackAgent("agent_response", {
+          agentId: PENDO_AGENT_ID,
+          conversationId: conversationIdRef.current,
+          messageId: navMsg.id,
+          content: navMsg.text,
+        });
+      }
       setAiGenerating(false);
       return;
     }
 
     // Interactive Signature Action
     if (lower.includes('signature') && (lower.includes('add') || lower.includes('place') || lower.includes('insert'))) {
-      addAiMessage(docId, {
+      const sigMsg: Message = {
         id: `a-${Date.now()}`,
         sender: 'ai',
         text: 'Ready to stamp a signature box onto Page 1. Click Approve below to apply it to the editor.',
         timestamp: timeNow,
         actionPreview: { type: 'signature', payload: { page: 0, text: `Signed by ${useEditorStore.getState().userProfile.name}` } },
-      });
+      };
+      addAiMessage(docId, sigMsg);
+      if (typeof pendo !== 'undefined') {
+        pendo.trackAgent("agent_response", {
+          agentId: PENDO_AGENT_ID,
+          conversationId: conversationIdRef.current,
+          messageId: sigMsg.id,
+          content: sigMsg.text,
+        });
+      }
       setAiGenerating(false);
       return;
     }
@@ -167,13 +199,22 @@ export default function ChatSidebar() {
         },
       );
 
-      addAiMessage(docId, {
+      const aiMsg: Message = {
         id: `a-${Date.now() + 1}`,
         sender: 'ai',
         text: data.reply,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         references: data.citations || [],
-      });
+      };
+      addAiMessage(docId, aiMsg);
+      if (typeof pendo !== 'undefined') {
+        pendo.trackAgent("agent_response", {
+          agentId: PENDO_AGENT_ID,
+          conversationId: conversationIdRef.current,
+          messageId: aiMsg.id,
+          content: aiMsg.text,
+        });
+      }
     } catch (error: any) {
       addAiMessage(docId, {
         id: `a-${Date.now() + 1}`,
