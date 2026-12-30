@@ -14,6 +14,7 @@ import { QrController } from './qr/qr.controller';
 import { QrShortController } from './qr/qr-short.controller';
 import { CloudStorageService } from './storage/cloud-storage.service';
 import { CollaborationGateway } from './collaboration/collaboration.gateway';
+import { PendoController } from './pendo/pendo.controller';
 
 // Contract Intelligence AI Pipeline
 import { ContractPipelineService } from './ai/orchestrator/contract-pipeline.service';
@@ -38,6 +39,7 @@ import { NegotiationAgent } from './ai/agents/negotiation.agent';
     AiController,
     QrController,
     QrShortController,
+    PendoController,
   ],
   providers: [
     AppService,
