@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import { AppService } from './app.service';
 import { PrismaService } from './prisma.service';
 import { CloudStorageService } from './storage/cloud-storage.service';
+import { EmailService } from './auth/email.service';
 import * as os from 'os';
 
 function getLanIp(): string | null {
@@ -35,6 +36,7 @@ export class AppController {
     private readonly appService: AppService,
     private readonly prisma: PrismaService,
     private readonly cloudStorage: CloudStorageService,
+    private readonly emailService: EmailService,
   ) {}
 
   @Get()
@@ -110,6 +112,7 @@ export class AppController {
         aimlConfigured: Boolean(process.env.AIML_API_KEY?.trim()),
         featherlessConfigured: Boolean(process.env.FEATHERLESS_API_KEY?.trim()),
       },
+      emailResetConfigured: this.emailService.isConfigured(),
       publicApiUrl: detectedBaseUrl,
       lanApiUrl: lanIp ? `http://${lanIp}:${port}` : null,
       counts,

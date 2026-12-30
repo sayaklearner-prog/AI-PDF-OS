@@ -54,4 +54,18 @@ export class AuthController {
   ) {
     return this.authService.changePassword(req.user.id, currentPassword, newPassword);
   }
+
+  @Post('forgot-password')
+  async forgotPassword(@Body('email') email: string) {
+    return this.authService.requestPasswordReset(email);
+  }
+
+  @Post('reset-password')
+  async resetPassword(
+    @Body('email') email: string,
+    @Body('code') code: string,
+    @Body('newPassword') newPassword: string,
+  ) {
+    return this.authService.resetPasswordWithCode(email, code, newPassword);
+  }
 }

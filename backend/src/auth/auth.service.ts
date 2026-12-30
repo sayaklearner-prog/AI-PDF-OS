@@ -4,12 +4,18 @@ import {
   ConflictException,
   UnauthorizedException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { EmailService } from './email.service';
 import * as crypto from 'crypto';
 
 const GMAIL_RE = /^[a-z0-9._%+-]+@gmail\.com$/;
+const OTP_RE = /^\d{6}$/;
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const RESET_CODE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const RESET_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const MAX_RESET_ATTEMPTS = 5;
 
 export interface AuthenticatedUser {
   id: string;
@@ -34,7 +40,10 @@ interface TokenPayload {
 export class AuthService {
   private readonly sessionSecret: string;
 
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly emailService: EmailService,
+  ) {
     const seed =
       process.env.AUTH_SECRET?.trim() ||
       process.env.DATABASE_URL?.trim() ||
@@ -352,5 +361,150 @@ export class AuthService {
 
     const token = this.signSessionToken(updated);
     return { token, user: this.toPublicUser(updated), message: 'Password updated successfully.' };
+  }
+
+  private hashResetCode(userId: string, code: string): string {
+    return crypto
+      .createHmac('sha256', this.sessionSecret)
+      .update(`reset:${userId}:${code}`)
+      .digest('hex');
+  }
+
+  async requestPasswordReset(emailRaw: string) {
+    const email = this.normalizeGmail(emailRaw);
+    const isProd = process.env.NODE_ENV === 'production';
+
+    if (isProd && !this.emailService.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'Password reset email is not configured on the server yet. Please add BREVO_API_KEY (or RESEND_API_KEY) and EMAIL_FROM in Render.',
+      );
+    }
+
+    const genericResponse = {
+      sent: true,
+      deliveryMode: this.emailService.isConfigured() ? this.emailService.getProvider() : 'console',
+      message: 'If an account exists for this Gmail ID, a 6-digit reset code has been sent.',
+    };
+
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true, email: true, passwordHash: true },
+    });
+
+    // Avoid leaking whether an email is registered
+    if (!user || !user.passwordHash) {
+      return genericResponse;
+    }
+
+    // Cooldown check to prevent email spam
+    const latest = await this.prisma.passwordResetToken.findFirst({
+      where: { userId: user.id, usedAt: null },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (latest && Date.now() - latest.createdAt.getTime() < RESET_COOLDOWN_MS) {
+      return genericResponse;
+    }
+
+    // Invalidate previous unused codes
+    await this.prisma.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = this.hashResetCode(user.id, code);
+    const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
+
+    await this.prisma.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        codeHash,
+        expiresAt,
+      },
+    });
+
+    const deliveryMode = await this.emailService.sendPasswordResetCode(user.email, code);
+    return {
+      sent: true,
+      deliveryMode,
+      message:
+        deliveryMode === 'console'
+          ? 'Dev mode: email provider not configured — check backend server logs for the 6-digit reset code.'
+          : 'If an account exists for this Gmail ID, a 6-digit reset code has been sent.',
+    };
+  }
+
+  async resetPasswordWithCode(emailRaw: string, codeRaw: string, newPasswordRaw: string) {
+    const email = this.normalizeGmail(emailRaw);
+    const code = (codeRaw || '').trim();
+    if (!OTP_RE.test(code)) {
+      throw new BadRequestException('Please enter the 6-digit numeric reset code.');
+    }
+    const newPassword = this.validatePassword(newPasswordRaw, 'New password');
+
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true, email: true },
+    });
+    if (!user) {
+      throw new BadRequestException('Invalid or expired reset code.');
+    }
+
+    const tokenRecord = await this.prisma.passwordResetToken.findFirst({
+      where: { userId: user.id, usedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!tokenRecord || tokenRecord.expiresAt.getTime() < Date.now()) {
+      throw new BadRequestException('Reset code has expired. Please request a new one.');
+    }
+    if (tokenRecord.attempts >= MAX_RESET_ATTEMPTS) {
+      await this.prisma.passwordResetToken.update({
+        where: { id: tokenRecord.id },
+        data: { usedAt: new Date() },
+      });
+      throw new BadRequestException('Too many incorrect attempts. Please request a new reset code.');
+    }
+
+    const expectedHex = this.hashResetCode(user.id, code);
+    const a = Buffer.from(tokenRecord.codeHash, 'hex');
+    const b = Buffer.from(expectedHex, 'hex');
+    const match = a.length === b.length && crypto.timingSafeEqual(a, b);
+
+    if (!match) {
+      const nextAttempts = tokenRecord.attempts + 1;
+      await this.prisma.passwordResetToken.update({
+        where: { id: tokenRecord.id },
+        data: {
+          attempts: nextAttempts,
+          ...(nextAttempts >= MAX_RESET_ATTEMPTS ? { usedAt: new Date() } : {}),
+        },
+      });
+      throw new BadRequestException(
+        nextAttempts >= MAX_RESET_ATTEMPTS
+          ? 'Too many incorrect attempts. Please request a new reset code.'
+          : `Incorrect reset code (${MAX_RESET_ATTEMPTS - nextAttempts} attempt(s) left).`,
+      );
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.passwordResetToken.update({
+        where: { id: tokenRecord.id },
+        data: { usedAt: new Date() },
+      }),
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash: this.hashPassword(newPassword),
+          tokenVersion: { increment: 1 },
+        },
+      }),
+    ]);
+
+    return {
+      success: true,
+      message: 'Password reset successfully. You can now sign in with your new password.',
+    };
   }
 }

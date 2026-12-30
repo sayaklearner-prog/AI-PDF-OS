@@ -16,6 +16,7 @@ import { CloudStorageService } from './storage/cloud-storage.service';
 import { AuthService } from './auth/auth.service';
 import { AuthController } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
+import { EmailService } from './auth/email.service';
 import { CollaborationGateway } from './collaboration/collaboration.gateway';
 
 // Contract Intelligence AI Pipeline
@@ -46,6 +47,7 @@ import { NegotiationAgent } from './ai/agents/negotiation.agent';
   providers: [
     AppService,
     PrismaService,
+    EmailService,
     AuthService,
     AuthGuard,
     CloudStorageService,
