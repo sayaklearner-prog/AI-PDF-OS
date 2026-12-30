@@ -20,6 +20,19 @@ export class CloudStorageService {
     return Boolean(this.supabaseUrl && this.serviceKey);
   }
 
+  private authHeaders(extra?: Record<string, string>): Record<string, string> {
+    const key = this.serviceKey;
+    const headers: Record<string, string> = {
+      apikey: key,
+      ...(extra || {}),
+    };
+    // New opaque keys (sb_secret_*) go in apikey only; legacy JWT service_role keys (eyJ...) also use Authorization: Bearer
+    if (!key.startsWith('sb_')) {
+      headers.Authorization = `Bearer ${key}`;
+    }
+    return headers;
+  }
+
   async uploadPdf(storageKey: string, buffer: Buffer): Promise<boolean> {
     if (!this.isConfigured()) return false;
     try {
@@ -27,12 +40,10 @@ export class CloudStorageService {
       const url = `${this.supabaseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${encodedKey}`;
       const res = await fetch(url, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.serviceKey}`,
-          apikey: this.serviceKey,
+        headers: this.authHeaders({
           'Content-Type': 'application/pdf',
           'x-upsert': 'true',
-        },
+        }),
         body: new Uint8Array(buffer),
       });
       if (!res.ok) {
@@ -55,10 +66,7 @@ export class CloudStorageService {
       const url = `${this.supabaseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${encodedKey}`;
       const res = await fetch(url, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${this.serviceKey}`,
-          apikey: this.serviceKey,
-        },
+        headers: this.authHeaders(),
       });
       if (!res.ok) return null;
       const ab = await res.arrayBuffer();
@@ -75,11 +83,7 @@ export class CloudStorageService {
       const url = `${this.supabaseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}`;
       await fetch(url, {
         method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${this.serviceKey}`,
-          apikey: this.serviceKey,
-          'Content-Type': 'application/json',
-        },
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ prefixes: [storageKey] }),
       });
     } catch (err: any) {
