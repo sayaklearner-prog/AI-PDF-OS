@@ -1,156 +1,332 @@
-import { Controller, Post, Body, UploadedFiles, UseInterceptors, Res, Get, Param } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  UploadedFiles,
+  UseInterceptors,
+  Res,
+  Req,
+  Get,
+  Patch,
+  Delete,
+  Param,
+  Query,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import { DocumentsService } from './documents.service';
+import { DocumentsService, OrganizePageOp } from './documents.service';
 import { QrService } from '../qr/qr.service';
-import { PrismaService } from '../prisma.service';
-import * as express from 'express';
+import type { Request, Response } from 'express';
+
+const UPLOAD_LIMITS = { limits: { fileSize: 50 * 1024 * 1024 } }; // 50 MB max
 
 @Controller('documents')
 export class DocumentsController {
   constructor(
     private readonly documentsService: DocumentsService,
     private readonly qrService: QrService,
-    private readonly prisma: PrismaService
   ) {}
 
+  @Get()
+  async listDocuments() {
+    return this.documentsService.listDocuments();
+  }
+
+  @Post('upload')
+  @UseInterceptors(FilesInterceptor('files', 1, UPLOAD_LIMITS))
+  async uploadFile(
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body('title') title?: string,
+    @Body('docId') docId?: string,
+  ) {
+    if (!files || files.length === 0) {
+      throw new BadRequestException('A PDF file must be provided.');
+    }
+    return this.documentsService.createAndStoreDocument(
+      files[0].buffer,
+      files[0].originalname,
+      title,
+      docId,
+    );
+  }
+
   @Post('merge')
-  @UseInterceptors(FilesInterceptor('files'))
+  @UseInterceptors(FilesInterceptor('files', 20, UPLOAD_LIMITS))
   async mergeFiles(
     @UploadedFiles() files: Express.Multer.File[],
-    @Res() res: express.Response
+    @Res() res: Response,
   ) {
     if (!files || files.length < 2) {
       return res.status(400).json({ error: 'At least 2 PDF files must be provided for merging.' });
     }
-    const buffers = files.map(file => file.buffer);
+    const buffers = files.map((file) => file.buffer);
     const mergedBuffer = await this.documentsService.mergeDocuments(buffers);
-    
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'attachment; filename=merged.pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="merged.pdf"');
     return res.send(mergedBuffer);
   }
 
   @Post('split')
-  @UseInterceptors(FilesInterceptor('files'))
+  @UseInterceptors(FilesInterceptor('files', 1, UPLOAD_LIMITS))
   async splitFile(
     @UploadedFiles() files: Express.Multer.File[],
     @Body('ranges') rangesStr: string,
-    @Res() res: express.Response
+    @Res() res: Response,
   ) {
     if (!files || files.length === 0) {
       return res.status(400).json({ error: 'A PDF file must be provided for splitting.' });
     }
-    // Parse ranges array e.g. "0,1,3" -> [0, 1, 3]
-    const ranges = rangesStr.split(',').map(n => parseInt(n.trim()));
-    const splitBuffer = await this.documentsService.splitDocument(files[0].buffer, ranges);
-    
+    const splitBuffer = await this.documentsService.splitDocument(files[0].buffer, rangesStr || '1');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'attachment; filename=split.pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="split.pdf"');
     return res.send(splitBuffer);
   }
 
   @Post('compress')
-  @UseInterceptors(FilesInterceptor('files'))
+  @UseInterceptors(FilesInterceptor('files', 1, UPLOAD_LIMITS))
   async compressFile(
     @UploadedFiles() files: Express.Multer.File[],
     @Body('quality') quality: 'low' | 'medium' | 'high' | 'extreme',
-    @Res() res: express.Response
+    @Res() res: Response,
   ) {
     if (!files || files.length === 0) {
       return res.status(400).json({ error: 'A PDF file must be provided for compression.' });
     }
     const mode = quality || 'medium';
     const result = await this.documentsService.compressDocument(files[0].buffer, mode);
-    
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('X-Compression-Ratio', result.ratio.toString());
-    res.setHeader('Content-Disposition', `attachment; filename=compressed_${mode}.pdf`);
+    res.setHeader('X-Original-Size', result.originalSize.toString());
+    res.setHeader('X-Compressed-Size', result.compressedSize.toString());
+    res.setHeader('X-Compression-Ratio', result.ratio.toFixed(4));
+    res.setHeader('Content-Disposition', `attachment; filename="compressed_${mode}.pdf"`);
     return res.send(result.buffer);
   }
 
   @Post('watermark')
-  @UseInterceptors(FilesInterceptor('files'))
+  @UseInterceptors(FilesInterceptor('files', 1, UPLOAD_LIMITS))
   async watermarkFile(
     @UploadedFiles() files: Express.Multer.File[],
     @Body('text') text: string,
     @Body('opacity') opacityStr: string,
-    @Res() res: express.Response
+    @Body('fontSize') fontSizeStr: string,
+    @Body('color') color: string,
+    @Body('rotation') rotationStr: string,
+    @Body('position') position: 'center' | 'top' | 'bottom' | 'tiled',
+    @Res() res: Response,
   ) {
     if (!files || files.length === 0) {
       return res.status(400).json({ error: 'A PDF file must be provided.' });
     }
-    const opacity = opacityStr ? parseFloat(opacityStr) : 0.2;
-    const watermarkedBuffer = await this.documentsService.addWatermark(files[0].buffer, text || 'CONFIDENTIAL', opacity);
-    
+    const watermarkedBuffer = await this.documentsService.addWatermark(files[0].buffer, {
+      text: text || 'CONFIDENTIAL',
+      opacity: opacityStr ? parseFloat(opacityStr) : 0.22,
+      fontSize: fontSizeStr ? parseInt(fontSizeStr, 10) : 48,
+      color: color || '#64748b',
+      rotation: rotationStr !== undefined ? parseFloat(rotationStr) : 45,
+      position: position || 'center',
+    });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'attachment; filename=watermarked.pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="watermarked.pdf"');
     return res.send(watermarkedBuffer);
   }
 
-  @Post('publish')
-  @UseInterceptors(FilesInterceptor('files'))
-  async publishFile(
+  @Post('images-to-pdf')
+  @UseInterceptors(FilesInterceptor('files', 30, UPLOAD_LIMITS))
+  async imagesToPdf(
     @UploadedFiles() files: Express.Multer.File[],
-    @Res() res: express.Response
+    @Body('pageMode') pageMode: 'a4' | 'fit',
+    @Res() res: Response,
+  ) {
+    const pdfBuffer = await this.documentsService.imagesToPdf(files, pageMode || 'a4');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="images_converted.pdf"');
+    return res.send(pdfBuffer);
+  }
+
+  @Post('organize')
+  @UseInterceptors(FilesInterceptor('files', 1, UPLOAD_LIMITS))
+  async organizePages(
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body('operations') opsJson: string,
+    @Res() res: Response,
   ) {
     if (!files || files.length === 0) {
       return res.status(400).json({ error: 'A PDF file must be provided.' });
     }
-    
-    const docId = `doc_${Date.now()}`;
-    const token = `qr_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    let ops: OrganizePageOp[];
+    try {
+      ops = JSON.parse(opsJson || '[]');
+    } catch {
+      throw new BadRequestException('Invalid operations JSON.');
+    }
+    const out = await this.documentsService.organizePages(files[0].buffer, ops);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="organized.pdf"');
+    return res.send(out);
+  }
+
+  @Post('publish')
+  @UseInterceptors(FilesInterceptor('files', 1, UPLOAD_LIMITS))
+  async publishFile(
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body('label') label: string,
+    @Body('expiresAt') expiresAt: string,
+    @Body('password') password: string,
+    @Body('fgColor') fgColor: string,
+    @Body('bgColor') bgColor: string,
+    @Body('errorLevel') errorLevel: 'L' | 'M' | 'Q' | 'H',
+    @Body('baseUrl') baseUrl: string,
+    @Body('docId') existingDocId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    if (!files || files.length === 0) {
+      return res.status(400).json({ error: 'A PDF file must be provided.' });
+    }
 
     try {
-      // Create User if missing for default
-      let user = await this.prisma.user.findFirst();
-      if (!user) {
-        user = await this.prisma.user.create({
-          data: { name: 'Admin', email: 'admin@pdfos.com' }
-        });
-      }
+      const doc = await this.documentsService.createAndStoreDocument(
+        files[0].buffer,
+        files[0].originalname,
+        label?.trim() ? undefined : files[0].originalname,
+        existingDocId || undefined,
+      );
 
-      // Create Database Document record BEFORE saving file so that contractAnalysis can link to it
-      await this.prisma.document.create({
-        data: {
-          id: docId,
-          title: files[0].originalname || 'Uploaded Document',
-          fileUrl: `/uploads/${docId}.pdf`,
-          fileSize: files[0].size || 1024,
-          ownerId: user.id
-        }
-      });
-
-      // Save file to disk
-      await this.documentsService.saveUploadedFile(files[0].buffer, docId);
-      
-      // Generate QR base64 stamp pointing to redirect gateway
-      const qrCodeDataUrl = await this.qrService.generateQrStamp(token);
-
-      // Map QR token to docId so redirect knows where to send visitors
-      this.qrService.mapTokenToDoc(token, docId);
+      const campaign = await this.qrService.createCampaign(
+        {
+          documentId: doc.id,
+          label: label?.trim() || doc.title,
+          expiresAt: expiresAt || null,
+          password: password || null,
+          fgColor,
+          bgColor,
+          errorLevel,
+          baseUrl: baseUrl || null,
+        },
+        req,
+      );
 
       return res.json({
-        docId,
-        token,
-        qrCodeDataUrl,
-        redirectUrl: `http://localhost:3001/qr/s/${token}`
+        docId: doc.id,
+        document: doc,
+        token: campaign.token,
+        label: campaign.label,
+        qrCodeDataUrl: campaign.qrCodeDataUrl,
+        svgMarkup: (campaign as any).svgMarkup,
+        redirectUrl: campaign.redirectUrl,
+        scanUrl: campaign.scanUrl,
+        campaign,
       });
-    } catch (error) {
+    } catch (error: any) {
       return res.status(500).json({ error: `Cloud publishing failed: ${error.message}` });
     }
+  }
+
+  @Post(':id/stamp-qr')
+  async stampQrOnDocument(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      token?: string;
+      pageMode?: 'first' | 'last' | 'all';
+      corner?: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
+      size?: number;
+      caption?: string;
+      baseUrl?: string;
+    },
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const doc = await this.documentsService.getDocument(id);
+    const pdfBuffer = await this.documentsService.getFileBuffer(id);
+
+    let qrUrl: string;
+    let fgColor = '#0f172a';
+    let bgColor = '#ffffff';
+    let errorLevel: 'L' | 'M' | 'Q' | 'H' = 'M';
+
+    if (body.token) {
+      const campaign = await this.qrService.getCampaignByToken(body.token);
+      if (campaign) {
+        const base = this.qrService.resolveBaseUrl(req, body.baseUrl);
+        qrUrl = this.qrService.getCampaignScanUrl(campaign.qrToken, campaign.redirectUrl, base);
+        fgColor = campaign.fgColor;
+        bgColor = campaign.bgColor;
+        errorLevel = (campaign.errorLevel as 'L' | 'M' | 'Q' | 'H') || 'M';
+      } else {
+        const base = this.qrService.resolveBaseUrl(req, body.baseUrl);
+        qrUrl = `${base}/qr/s/${body.token}`;
+      }
+    } else {
+      const campaign = await this.qrService.createCampaign(
+        { documentId: id, label: doc.title, baseUrl: body.baseUrl || null },
+        req,
+      );
+      qrUrl = campaign.scanUrl;
+    }
+
+    const qrPngBuffer = await this.qrService.generateQrPngBuffer(qrUrl, {
+      fgColor,
+      bgColor,
+      errorLevel,
+      width: 512,
+      margin: 2,
+    });
+
+    const stamped = await this.documentsService.stampQrOnPdf(pdfBuffer, {
+      qrPngBuffer,
+      pageMode: body.pageMode || 'first',
+      corner: body.corner || 'bottom-right',
+      size: body.size || 90,
+      caption: body.caption !== undefined ? body.caption : 'Scan to view PDF',
+    });
+
+    const safeName = (doc.title || 'document').replace(/\.pdf$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}_with_qr.pdf"`);
+    return res.send(stamped);
+  }
+
+  @Get(':id')
+  async getDocument(@Param('id') id: string) {
+    return this.documentsService.getDocument(id);
+  }
+
+  @Patch(':id')
+  async updateDocument(
+    @Param('id') id: string,
+    @Body() body: { title?: string; isStarred?: boolean },
+  ) {
+    return this.documentsService.updateDocument(id, body);
+  }
+
+  @Delete(':id')
+  async deleteDocument(@Param('id') id: string) {
+    return this.documentsService.deleteDocument(id);
   }
 
   @Get(':id/view')
   async viewFile(
     @Param('id') id: string,
-    @Res() res: express.Response
+    @Query('download') download: string,
+    @Req() req: Request,
+    @Res() res: Response,
   ) {
     try {
+      const doc = await this.documentsService.getDocument(id).catch(() => null);
       const buffer = await this.documentsService.getFileBuffer(id);
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'inline'); // streams in browser PDF viewer
-      return res.send(buffer);
+      return this.documentsService.sendPdfWithRanges(
+        req,
+        res,
+        buffer,
+        doc?.title || `${id}.pdf`,
+        download === '1',
+      );
     } catch (err) {
+      if (err instanceof NotFoundException) {
+        return res.status(404).json({ error: 'Document not found.' });
+      }
       return res.status(404).json({ error: 'Document not found.' });
     }
   }

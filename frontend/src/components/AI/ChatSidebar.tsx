@@ -1,387 +1,493 @@
+'use client';
+
 import React, { useState, useRef, useEffect } from 'react';
 import { useEditorStore, Message } from '../../store/editorStore';
-import { Send, Sparkles, BookOpen, RotateCcw, AlertTriangle, FileText, CheckCircle, Volume2 } from 'lucide-react';
+import { getApiUrl, apiRequest } from '../../lib/api';
+import { toast } from '../UI/Toast';
+import {
+  Send,
+  Sparkles,
+  BookOpen,
+  Volume2,
+  Play,
+  Pause,
+  Square,
+  AlertTriangle,
+  CheckCircle,
+  Trash2,
+} from 'lucide-react';
 
 export default function ChatSidebar() {
-  const { aiMessages, addAiMessage, isAiGenerating, setAiGenerating, currentDocument } = useEditorStore();
+  const {
+    aiMessagesByDoc,
+    addAiMessage,
+    updateAiMessage,
+    clearAiMessages,
+    isAiGenerating,
+    setAiGenerating,
+    currentDocument,
+    setCurrentPage,
+    setActiveTab,
+    addCanvasItem,
+  } = useEditorStore();
+
+  const docId = currentDocument?.id || 'global';
+  const messages = aiMessagesByDoc[docId] || [
+    {
+      id: `welcome-${docId}`,
+      sender: 'ai' as const,
+      text: `Hi! I'm ready to help with **${currentDocument?.title || 'your document'}**.\n\nAsk me to summarize terms, flag hidden risks, explain clauses in plain English, or jump to a page (e.g. "Go to page 2").`,
+      timestamp: 'Now',
+    },
+  ];
+
   const [input, setInput] = useState('');
-  const [activeSubTab, setActiveSubTab] = useState<'chat' | 'graph' | 'audio'>('chat');
+  const [activeSubTab, setActiveSubTab] = useState<'chat' | 'audio'>('chat');
   const [ingestedDocId, setIngestedDocId] = useState<string | null>(null);
+  const [extractedText, setExtractedText] = useState('');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [speechRate, setSpeechRate] = useState(1.0);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll chat
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [aiMessages]);
+  }, [messages.length, isAiGenerating]);
 
-  // Extract and ingest text on backend when a new document is opened
+  // Stop speech on unmount or doc switch
   useEffect(() => {
-    if (!currentDocument || !currentDocument.fileData || ingestedDocId === currentDocument.id) {
-      return;
-    }
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [docId]);
+
+  // Extract and ingest text when document opens
+  useEffect(() => {
+    if (!currentDocument || ingestedDocId === currentDocument.id) return;
+    let cancelled = false;
 
     const extractAndIngestText = async () => {
       try {
+        let ab: ArrayBuffer;
+        if (currentDocument.fileData && currentDocument.fileData.byteLength > 0) {
+          ab = currentDocument.fileData.slice(0);
+        } else {
+          const r = await fetch(`${getApiUrl()}/documents/${currentDocument.id}/view`);
+          if (!r.ok) return;
+          ab = await r.arrayBuffer();
+        }
+        if (cancelled) return;
+
         const pdfjsLib = await import('pdfjs-dist');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-          'pdfjs-dist/build/pdf.worker.min.mjs',
-          import.meta.url
-        ).toString();
+        pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
-        const fileData = currentDocument.fileData!;
-        const pdfDoc = await pdfjsLib.getDocument({ data: fileData.slice(0) }).promise;
+        const pdfDoc = await pdfjsLib.getDocument({ data: ab }).promise;
         const pagesText: string[] = [];
-
         for (let i = 1; i <= pdfDoc.numPages; i++) {
           const page = await pdfDoc.getPage(i);
-          const textContent = await page.getTextContent();
-          const pageText = textContent.items.map((item: any) => item.str).join(' ');
-          pagesText.push(pageText);
+          const tc = await page.getTextContent();
+          pagesText.push(tc.items.map((item: any) => item.str).join(' '));
         }
 
-        const ingestRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/ai/ingest`, {
+        if (cancelled) return;
+        setExtractedText(pagesText.join('\n\n'));
+
+        await apiRequest('/ai/ingest', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            documentId: currentDocument.id,
-            pages: pagesText
-          })
+          body: JSON.stringify({ documentId: currentDocument.id, pages: pagesText }),
         });
 
-        if (ingestRes.ok) {
-          console.log(`Document text successfully indexed on backend for doc: ${currentDocument.id}`);
-          setIngestedDocId(currentDocument.id);
-        }
+        if (!cancelled) setIngestedDocId(currentDocument.id);
       } catch (err) {
-        console.error("Text ingestion failed", err);
+        console.warn('Background text indexing skipped:', err);
       }
     };
 
     extractAndIngestText();
-  }, [currentDocument, ingestedDocId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentDocument?.id, currentDocument?.fileData, ingestedDocId]);
 
-  const handleSend = async () => {
-    if (!input.trim() || isAiGenerating) return;
-    
-    const userQuery = input;
-    // User Message
-    const userMsg: Message = {
-      id: `msg-${Date.now()}`,
+  const handleSend = async (queryOverride?: string) => {
+    const userQuery = (queryOverride ?? input).trim();
+    if (!userQuery || isAiGenerating) return;
+
+    const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    addAiMessage(docId, {
+      id: `u-${Date.now()}`,
       sender: 'user',
       text: userQuery,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    addAiMessage(userMsg);
-    setInput('');
+      timestamp: timeNow,
+    });
+    if (!queryOverride) setInput('');
     setAiGenerating(true);
 
-    // Command Intent Parsing
-    const queryLower = userQuery.toLowerCase();
-    
-    // NAVIGATION COMMAND
-    if (queryLower.includes('go to page')) {
-      const match = queryLower.match(/page (\d+)/);
-      const pageNum = match ? parseInt(match[1]) : 1;
-      const { webViewerInstance } = useEditorStore.getState();
-      if (webViewerInstance) {
-        webViewerInstance.Core.documentViewer.setCurrentPage(pageNum);
-      }
-      addAiMessage({
-        id: `msg-ai-${Date.now()}`,
+    const lower = userQuery.toLowerCase();
+
+    // Instant Navigation Command
+    if (lower.includes('go to page')) {
+      const match = lower.match(/page\s+(\d+)/);
+      const pageNum = Math.max(1, match ? parseInt(match[1], 10) : 1);
+      setCurrentPage(pageNum - 1);
+      setActiveTab('editor');
+      addAiMessage(docId, {
+        id: `a-${Date.now()}`,
         sender: 'ai',
-        text: `I've navigated the document to Page ${pageNum}.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        text: `Navigated to **Page ${pageNum}**.`,
+        timestamp: timeNow,
       });
       setAiGenerating(false);
       return;
     }
 
-    // SIGNATURE ACTION
-    if (queryLower.includes('signature') && (queryLower.includes('add') || queryLower.includes('paste'))) {
-      addAiMessage({
-        id: `msg-ai-${Date.now()}`,
+    // Interactive Signature Action
+    if (lower.includes('signature') && (lower.includes('add') || lower.includes('place') || lower.includes('insert'))) {
+      addAiMessage(docId, {
+        id: `a-${Date.now()}`,
         sender: 'ai',
-        text: 'I can add your signature to the document. Please review the preview and approve.',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        actionPreview: { type: 'signature', payload: { x: 100, y: 100 } }
-      });
-      setAiGenerating(false);
-      return;
-    }
-
-    // HIGHLIGHT ACTION
-    if (queryLower.includes('highlight risk') || queryLower.includes('show risk')) {
-      addAiMessage({
-        id: `msg-ai-${Date.now()}`,
-        sender: 'ai',
-        text: 'I found a Critical Risk (Auto-Renewal Clause) on Page 1. Shall I highlight it in Red?',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        actionPreview: { type: 'highlight', payload: { page: 1, rect: { x: 50, y: 500, w: 400, h: 50 }, riskLevel: 'Critical' } }
+        text: 'Ready to stamp a signature box onto Page 1. Click Approve below to apply it to the editor.',
+        timestamp: timeNow,
+        actionPreview: { type: 'signature', payload: { page: 0, text: `Signed by ${useEditorStore.getState().userProfile.name}` } },
       });
       setAiGenerating(false);
       return;
     }
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/ai/contracts/${currentDocument?.id || 'doc-1'}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: userQuery
-        })
-      });
-      
-      if (!response.ok) {
-        throw new Error('AI Backend Query failed');
-      }
+      const data = await apiRequest<{ reply: string; citations?: { page: number; text: string }[] }>(
+        `/ai/contracts/${docId}/chat`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: userQuery }),
+        },
+      );
 
-      const data = await response.json();
-      const aiMsg: Message = {
-        id: `msg-${Date.now() + 1}`,
+      addAiMessage(docId, {
+        id: `a-${Date.now() + 1}`,
         sender: 'ai',
         text: data.reply,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        references: data.citations
-      };
-      addAiMessage(aiMsg);
-      setAiGenerating(false);
-    } catch (error) {
-      console.warn("Backend AI query failed", error);
-      
-      const errorMsg: Message = {
-        id: `msg-${Date.now() + 1}`,
+        references: data.citations || [],
+      });
+    } catch (error: any) {
+      addAiMessage(docId, {
+        id: `a-${Date.now() + 1}`,
         sender: 'ai',
-        text: "I'm sorry, I could not reach the Contract Intelligence engine. Please check your connection or try again later.",
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
-      addAiMessage(errorMsg);
+        text: `Could not reach the AI engine: ${error?.message || 'Check backend status and API keys.'}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      });
+    } finally {
       setAiGenerating(false);
     }
   };
 
   const handleApproveAction = (msg: Message) => {
-    const { webViewerInstance, updateAiMessage } = useEditorStore.getState();
-    if (!webViewerInstance) return;
-
-    const { annotationManager, documentViewer } = webViewerInstance.Core;
-    const Annotations = webViewerInstance.Core.Annotations;
-
-    if (msg.actionPreview?.type === 'signature') {
-      const freeText = new Annotations.FreeTextAnnotation();
-      freeText.PageNumber = 1;
-      freeText.X = msg.actionPreview.payload.x;
-      freeText.Y = msg.actionPreview.payload.y;
-      freeText.Width = 150;
-      freeText.Height = 50;
-      freeText.setPadding(new Annotations.Rect(0, 0, 0, 0));
-      freeText.setContents("Sayak Mondal (Signed)");
-      freeText.FillColor = new Annotations.Color(0, 0, 0, 0);
-      freeText.TextColor = new Annotations.Color(0, 0, 0);
-      freeText.FontSize = '24pt';
-      
-      annotationManager.addAnnotation(freeText);
-      annotationManager.redrawAnnotation(freeText);
-    } 
-    else if (msg.actionPreview?.type === 'highlight') {
-      const payload = msg.actionPreview.payload;
-      const highlight = new Annotations.TextHighlightAnnotation();
-      highlight.PageNumber = payload.page;
-      highlight.X = payload.rect.x;
-      highlight.Y = payload.rect.y;
-      highlight.Width = payload.rect.w;
-      highlight.Height = payload.rect.h;
-      
-      if (payload.riskLevel === 'Critical') highlight.StrokeColor = new Annotations.Color(255, 0, 0);
-      else if (payload.riskLevel === 'High') highlight.StrokeColor = new Annotations.Color(255, 165, 0);
-      else highlight.StrokeColor = new Annotations.Color(255, 255, 0);
-
-      annotationManager.addAnnotation(highlight);
-      annotationManager.redrawAnnotation(highlight);
-      documentViewer.setCurrentPage(payload.page);
+    if (!msg.actionPreview) return;
+    if (msg.actionPreview.type === 'signature') {
+      addCanvasItem({
+        id: `sig_ai_${Date.now()}`,
+        type: 'text',
+        page: msg.actionPreview.payload.page ?? 0,
+        x: 0.12,
+        y: 0.82,
+        text: msg.actionPreview.payload.text,
+        color: '#1e293b',
+        fontSize: 18,
+      });
+    } else if (msg.actionPreview.type === 'highlight') {
+      addCanvasItem({
+        id: `hl_ai_${Date.now()}`,
+        type: 'highlight',
+        page: msg.actionPreview.payload.page ?? 0,
+        x: 0.08,
+        y: 0.25,
+        width: 0.84,
+        height: 0.06,
+        color: '#ef4444',
+        opacity: 0.3,
+      });
     }
-
-    updateAiMessage(msg.id, { actionApplied: true });
+    updateAiMessage(docId, msg.id, { actionApplied: true });
+    setActiveTab('editor');
+    toast.success('Applied to PDF', 'You can drag or delete this item in the editor.');
   };
 
-  const runQuickAction = (action: string) => {
-    setInput(action);
-    setTimeout(() => {
-      // Trigger send automatically
-      const submitBtn = document.getElementById('chat-submit-btn');
-      submitBtn?.click();
-    }, 50);
+  // Real browser Web Speech API audio briefing
+  const handleStartSpeech = async () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      toast.error('Speech unavailable', 'Your browser does not support text-to-speech.');
+      return;
+    }
+
+    if (isPaused) {
+      window.speechSynthesis.resume();
+      setIsPaused(false);
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    let script = '';
+
+    try {
+      const summary = await apiRequest<any>(`/ai/contracts/${docId}/summary`);
+      if (summary?.executiveSummary?.contractOverview) {
+        script = `Audio briefing for ${currentDocument?.title || 'your document'}. Contract type: ${summary.contractType || 'General'}. Overview: ${summary.executiveSummary.contractOverview}`;
+        if (Array.isArray(summary.executiveSummary.riskFactors) && summary.executiveSummary.riskFactors.length > 0) {
+          script += ` Key risk factors include: ${summary.executiveSummary.riskFactors.slice(0, 3).join('. ')}.`;
+        }
+        if (summary.executiveSummary.financialRisks) {
+          script += ` Financial exposure: ${summary.executiveSummary.financialRisks}.`;
+        }
+      }
+    } catch {
+      // fall through to extracted text
+    }
+
+    if (!script) {
+      if (extractedText.trim()) {
+        script = `Reading document ${currentDocument?.title || ''}. ${extractedText.slice(0, 2200)}`;
+      } else {
+        toast.info('No readable text yet', 'Open a text-based PDF or run AI Analysis first.');
+        return;
+      }
+    }
+
+    const utter = new SpeechSynthesisUtterance(script);
+    utter.rate = speechRate;
+    utter.onstart = () => {
+      setIsSpeaking(true);
+      setIsPaused(false);
+    };
+    utter.onend = () => {
+      setIsSpeaking(false);
+      setIsPaused(false);
+    };
+    utter.onerror = () => {
+      setIsSpeaking(false);
+      setIsPaused(false);
+    };
+    window.speechSynthesis.speak(utter);
+  };
+
+  const handlePauseSpeech = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.pause();
+      setIsPaused(true);
+    }
+  };
+
+  const handleStopSpeech = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+      setIsPaused(false);
+    }
   };
 
   return (
-    <div className="flex flex-col h-full bg-card/10 text-sm">
-      {/* Sub Tabs Selection (Chat vs Audio Narrator) */}
-      <div className="flex border-b border-border/40 bg-secondary/20 p-1 gap-1">
+    <div className="flex flex-col h-full text-sm">
+      {/* Sub-tabs */}
+      <div className="flex border-b border-border bg-secondary/40 dark:bg-black/20 p-1.5 gap-1">
         <button
           onClick={() => setActiveSubTab('chat')}
-          className={`flex-1 py-1 rounded font-medium transition-all ${
-            activeSubTab === 'chat' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+          className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            activeSubTab === 'chat' ? 'bg-card text-foreground shadow-sm border border-border' : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          AI Document Chat
+          AI Copilot
         </button>
         <button
           onClick={() => setActiveSubTab('audio')}
-          className={`flex-1 py-1 rounded font-medium transition-all flex items-center justify-center gap-1 ${
-            activeSubTab === 'audio' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+          className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+            activeSubTab === 'audio' ? 'bg-card text-foreground shadow-sm border border-border' : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Volume2 size={12} /> AI Podcast/Audio
+          <Volume2 size={13} /> Audio Brief
         </button>
+        {activeSubTab === 'chat' && (
+          <button
+            onClick={() => clearAiMessages(docId)}
+            className="px-2 rounded-lg text-muted-foreground hover:text-red-400"
+            title="Clear chat history"
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
       </div>
 
       {activeSubTab === 'chat' ? (
         <>
-          {/* Chat Messages */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-3">
-            {aiMessages.map((msg) => {
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {messages.map((msg) => {
               const isAi = msg.sender === 'ai';
               return (
                 <div
                   key={msg.id}
-                  className={`flex flex-col max-w-[85%] ${isAi ? 'self-start' : 'self-end ml-auto'}`}
+                  className={`flex flex-col max-w-[90%] ${isAi ? 'self-start' : 'self-end ml-auto'}`}
                 >
                   <div
-                    className={`p-3.5 rounded-xl leading-relaxed shadow-sm ${
+                    className={`p-3 rounded-2xl leading-relaxed shadow-sm text-xs ${
                       isAi
-                        ? 'bg-[#1A1D24] text-gray-200 border border-white/5'
-                        : 'bg-indigo-600 text-white font-medium shadow-indigo-500/20'
+                        ? 'bg-secondary/70 dark:bg-[#141926] text-foreground border border-border'
+                        : 'bg-indigo-600 text-white font-medium'
                     }`}
                   >
                     {isAi && (
-                      <div className="flex items-center gap-1.5 mb-2 text-[10px] text-indigo-400 font-bold uppercase tracking-widest">
-                        <Sparkles size={10} /> AI Copilot
+                      <div className="flex items-center gap-1 mb-1.5 text-[10px] text-indigo-500 dark:text-indigo-400 font-bold uppercase tracking-wider">
+                        <Sparkles size={10} /> Copilot
                       </div>
                     )}
-                    <div className="whitespace-pre-line text-[13.5px] font-medium opacity-95">{msg.text}</div>
-                    
-                    {/* References & Citations */}
+                    <div className="whitespace-pre-line">{msg.text}</div>
+
                     {isAi && msg.references && msg.references.length > 0 && (
-                      <div className="mt-2 pt-1.5 border-t border-border/20 flex flex-col gap-1">
-                        <span className="text-[9px] text-muted-foreground font-semibold uppercase">Citations:</span>
+                      <div className="mt-2.5 pt-2 border-t border-border/60 flex flex-col gap-1">
+                        <span className="text-[9px] text-muted-foreground font-bold uppercase tracking-wider">
+                          Citations
+                        </span>
                         {msg.references.map((ref, idx) => (
-                          <div
+                          <button
                             key={idx}
-                            onClick={() => runQuickAction(`Go to page ${ref.page + 1}`)}
-                            className="flex items-center gap-1 text-[9px] text-accent/90 hover:underline cursor-pointer font-medium"
+                            onClick={() => {
+                              setCurrentPage(Math.max(0, ref.page - 1));
+                              setActiveTab('editor');
+                            }}
+                            className="flex items-center gap-1 text-left text-[10px] text-indigo-500 dark:text-cyan-400 hover:underline"
                           >
-                            <BookOpen size={9} /> Page {ref.page + 1}: "{ref.text}"
-                          </div>
+                            <BookOpen size={10} className="shrink-0" />
+                            <span className="truncate">Page {ref.page}: {ref.text}</span>
+                          </button>
                         ))}
                       </div>
                     )}
 
-                    {/* Action Approvals (Human-in-the-Loop) */}
                     {isAi && msg.actionPreview && !msg.actionApplied && (
-                      <div className="mt-4 p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl flex flex-col gap-2 shadow-inner">
-                        <div className="text-[11px] font-bold text-indigo-300 flex items-center gap-1.5 uppercase tracking-wider">
-                          <AlertTriangle size={12} className="text-yellow-400" />
-                          Pending Action: {msg.actionPreview.type}
+                      <div className="mt-3 p-2.5 bg-indigo-500/10 border border-indigo-500/25 rounded-xl flex flex-col gap-2">
+                        <div className="text-[10px] font-bold text-indigo-500 dark:text-indigo-300 flex items-center gap-1 uppercase">
+                          <AlertTriangle size={11} /> Pending: {msg.actionPreview.type}
                         </div>
-                        <div className="flex gap-2 mt-1">
-                          <button onClick={() => handleApproveAction(msg)} className="flex-1 py-2 bg-indigo-500 hover:bg-indigo-400 text-white rounded-lg text-xs font-bold transition-all shadow-lg shadow-indigo-500/25">
-                            Approve Change
-                          </button>
-                        </div>
+                        <button
+                          onClick={() => handleApproveAction(msg)}
+                          className="py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-[11px] font-bold"
+                        >
+                          Approve & Apply
+                        </button>
                       </div>
                     )}
+
                     {isAi && msg.actionApplied && (
-                      <div className="mt-3 text-[11px] font-bold text-emerald-400 flex items-center gap-1.5 bg-emerald-500/10 w-fit px-2.5 py-1 rounded-md border border-emerald-500/20">
-                        <CheckCircle size={12} /> Applied to PDF
+                      <div className="mt-2 text-[10px] font-bold text-emerald-500 flex items-center gap-1">
+                        <CheckCircle size={11} /> Applied to PDF
                       </div>
                     )}
                   </div>
-                  <span className="text-[10px] text-muted-foreground mt-1 px-1">
-                    {msg.timestamp}
-                  </span>
+                  <span className="text-[9.5px] text-muted-foreground mt-1 px-1">{msg.timestamp}</span>
                 </div>
               );
             })}
 
             {isAiGenerating && (
-              <div className="self-start max-w-[85%] flex flex-col gap-1">
-                <div className="p-3 rounded-lg bg-secondary/40 border border-border/20 flex items-center gap-1.5 text-muted-foreground animate-pulse-slow">
-                  <Sparkles size={12} className="text-accent animate-spin" />
-                  AI is searching semantic memory index...
-                </div>
+              <div className="p-3 rounded-xl bg-secondary/50 border border-border flex items-center gap-2 text-xs text-muted-foreground">
+                <Sparkles size={13} className="text-indigo-400 animate-spin" />
+                Analyzing document context...
               </div>
             )}
             <div ref={chatEndRef} />
           </div>
 
-          {/* Quick Actions Chips */}
-          <div className="px-3 py-1 flex flex-wrap gap-1 border-t border-border/20 bg-secondary/10">
-            <button
-              onClick={() => runQuickAction('Summarize the document key points')}
-              className="text-[9px] px-1.5 py-0.5 rounded border border-border/40 hover:bg-secondary text-muted-foreground hover:text-foreground"
-            >
-              📝 Summarize
-            </button>
-            <button
-              onClick={() => runQuickAction('Analyze this contract for potential legal risks')}
-              className="text-[9px] px-1.5 py-0.5 rounded border border-border/40 hover:bg-secondary text-muted-foreground hover:text-foreground"
-            >
-              ⚠️ Risk Audit
-            </button>
-            <button
-              onClick={() => runQuickAction('Extract payment milestones and schedules')}
-              className="text-[9px] px-1.5 py-0.5 rounded border border-border/40 hover:bg-secondary text-muted-foreground hover:text-foreground"
-            >
-              💵 Payments
-            </button>
+          {/* Quick Actions */}
+          <div className="px-3 py-2 flex flex-wrap gap-1.5 border-t border-border bg-secondary/20">
+            {[
+              { label: 'Summarize', query: 'Summarize the document key points clearly.' },
+              { label: 'Risk Audit', query: 'Analyze this document for legal or financial risks.' },
+              { label: 'Payments', query: 'Extract all payment terms, fees, and deadlines.' },
+            ].map((chip) => (
+              <button
+                key={chip.label}
+                disabled={isAiGenerating}
+                onClick={() => handleSend(chip.query)}
+                className="text-[10px] font-semibold px-2.5 py-1 rounded-full border border-border bg-card hover:border-indigo-400 text-muted-foreground hover:text-foreground transition-colors"
+              >
+                {chip.label}
+              </button>
+            ))}
           </div>
 
-          {/* Chat Input */}
-          <div className="p-3 border-t border-border/40 bg-secondary/30 flex gap-1.5">
+          {/* Input */}
+          <div className="p-3 border-t border-border bg-secondary/30 dark:bg-black/20 flex gap-2">
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask document (e.g. When does it expire?)"
-              className="flex-1 px-2.5 py-1.5 rounded-md border border-border/60 bg-card text-foreground focus:outline-none focus:border-accent text-xs"
+              placeholder="Ask anything about this PDF..."
+              className="flex-1 px-3 py-2 rounded-xl border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500/40 text-xs"
               onKeyDown={(e) => e.key === 'Enter' && handleSend()}
             />
             <button
-              id="chat-submit-btn"
-              onClick={handleSend}
-              className="p-1.5 rounded-md bg-accent text-accent-foreground hover:opacity-90 flex items-center justify-center"
+              onClick={() => handleSend()}
+              disabled={isAiGenerating || !input.trim()}
+              className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white flex items-center justify-center"
             >
-              <Send size={13} />
+              <Send size={14} />
             </button>
           </div>
         </>
       ) : (
-        /* AI Podcast/Audio Panel (Acrobat-killer feature) */
-        <div className="p-4 flex flex-col gap-3 text-center flex-1 justify-center items-center">
-          <div className="p-3 rounded-full bg-accent/10 text-accent mb-1 animate-bounce">
-            <Volume2 size={32} />
+        <div className="p-6 flex flex-col gap-4 items-center justify-center flex-1 text-center">
+          <div className={`w-16 h-16 rounded-2xl flex items-center justify-center border ${isSpeaking && !isPaused ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-400 animate-pulse' : 'bg-secondary border-border text-muted-foreground'}`}>
+            <Volume2 size={30} />
           </div>
-          <h4 className="font-semibold text-foreground text-sm">AI Podcast Narrator</h4>
-          <p className="text-muted-foreground text-[11px] leading-relaxed max-w-[200px] mx-auto">
-            Convert this written PDF into a fully voiced, dual-host audio podcast discussion.
-          </p>
+          <div>
+            <h4 className="font-bold text-foreground text-sm">Voice Audio Briefing</h4>
+            <p className="text-[11px] text-muted-foreground leading-relaxed mt-1 max-w-[220px]">
+              Listen to your document&apos;s AI executive summary (or extracted PDF text) hands-free using native browser speech synthesis.
+            </p>
+          </div>
 
-          <div className="w-full mt-4 p-3 rounded-lg border border-border/40 bg-secondary/40 text-left flex flex-col gap-2">
-            <span className="text-[10px] font-semibold text-accent uppercase">Simulated Episode Outline:</span>
-            <div className="flex items-center gap-2 text-[10px] text-foreground">
-              <FileText size={12} className="text-muted-foreground" />
-              <span>Host A: Commercial leasing frameworks</span>
+          <div className="w-full space-y-3 bg-secondary/40 dark:bg-black/25 p-4 rounded-2xl border border-border">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-muted-foreground font-semibold">Playback Speed</span>
+              <span className="font-bold text-foreground">{speechRate.toFixed(1)}x</span>
             </div>
-            <div className="flex items-center gap-2 text-[10px] text-foreground">
-              <CheckCircle size={12} className="text-emerald-500" />
-              <span>Host B: High-risk clause highlights</span>
+            <input
+              type="range"
+              min={0.7}
+              max={1.6}
+              step={0.1}
+              value={speechRate}
+              onChange={(e) => setSpeechRate(parseFloat(e.target.value))}
+              className="w-full accent-indigo-500"
+            />
+            <div className="flex gap-2">
+              {!isSpeaking || isPaused ? (
+                <button
+                  onClick={handleStartSpeech}
+                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <Play size={14} /> {isPaused ? 'Resume' : 'Play Briefing'}
+                </button>
+              ) : (
+                <button
+                  onClick={handlePauseSpeech}
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <Pause size={14} /> Pause
+                </button>
+              )}
+              {isSpeaking && (
+                <button
+                  onClick={handleStopSpeech}
+                  className="px-3 py-2.5 rounded-xl border border-border bg-card hover:bg-secondary text-foreground text-xs font-bold"
+                  title="Stop"
+                >
+                  <Square size={14} />
+                </button>
+              )}
             </div>
-
-            <button
-              onClick={() => alert("Simulated podcast generation complete! Voice TTS audio synthesis starting...")}
-              className="mt-2 w-full py-1.5 rounded bg-accent text-accent-foreground font-semibold hover:opacity-95"
-            >
-              Generate AI Podcast (Audio)
-            </button>
           </div>
         </div>
       )}

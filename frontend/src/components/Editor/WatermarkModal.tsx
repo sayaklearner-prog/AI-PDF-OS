@@ -24,10 +24,7 @@ export default function WatermarkModal() {
     const renderMiniPreview = async () => {
       try {
         const pdfjsLib = await import('pdfjs-dist');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-          'pdfjs-dist/build/pdf.worker.min.mjs',
-          import.meta.url
-        ).toString();
+        pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
         const pdfDoc = await pdfjsLib.getDocument({ data: currentDocument.fileData!.slice(0) }).promise;
         if (!isCurrent) return;
