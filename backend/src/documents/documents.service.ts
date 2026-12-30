@@ -105,11 +105,12 @@ export class DocumentsService {
     originalname: string,
     customTitle?: string,
     customId?: string,
+    ownerId?: string,
   ) {
     const docId = customId && SAFE_DOC_ID_RE.test(customId)
       ? customId
       : `doc_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    const user = await this.ensureDefaultUser();
+    const resolvedOwnerId = ownerId || (await this.ensureDefaultUser()).id;
     const pageCount = await this.countPdfPages(buffer);
     const title = customTitle?.trim() || originalname || 'Untitled.pdf';
 
@@ -136,6 +137,14 @@ export class DocumentsService {
       fileBytes = new Uint8Array(buffer);
     }
 
+    const existingOwner = await this.prisma.document.findUnique({
+      where: { id: docId },
+      select: { ownerId: true },
+    });
+    if (existingOwner && ownerId && existingOwner.ownerId !== ownerId) {
+      throw new NotFoundException(`Document ${docId} not found.`);
+    }
+
     const record = await this.prisma.document.upsert({
       where: { id: docId },
       create: {
@@ -147,7 +156,7 @@ export class DocumentsService {
         storageType,
         storageKey: savedStorageKey,
         fileBytes: fileBytes ? Buffer.from(fileBytes) : null,
-        ownerId: user.id,
+        ownerId: resolvedOwnerId,
       },
       update: {
         title,
@@ -193,8 +202,9 @@ export class DocumentsService {
     return this.formatDocumentRecord(record);
   }
 
-  async listDocuments() {
+  async listDocuments(ownerId?: string) {
     const docs = await this.prisma.document.findMany({
+      where: ownerId ? { ownerId } : undefined,
       select: {
         id: true,
         title: true,
@@ -234,10 +244,10 @@ export class DocumentsService {
     return docs.map((d) => this.formatDocumentRecord(d));
   }
 
-  async getDocument(docId: string) {
+  async getDocument(docId: string, ownerId?: string) {
     this.assertSafeDocId(docId);
-    const doc = await this.prisma.document.findUnique({
-      where: { id: docId },
+    const doc = await this.prisma.document.findFirst({
+      where: ownerId ? { id: docId, ownerId } : { id: docId },
       select: {
         id: true,
         title: true,
@@ -276,9 +286,12 @@ export class DocumentsService {
     return this.formatDocumentRecord(doc);
   }
 
-  async updateDocument(docId: string, data: { title?: string; isStarred?: boolean }) {
+  async updateDocument(docId: string, data: { title?: string; isStarred?: boolean }, ownerId?: string) {
     this.assertSafeDocId(docId);
-    const existing = await this.prisma.document.findUnique({ where: { id: docId }, select: { id: true } });
+    const existing = await this.prisma.document.findFirst({
+      where: ownerId ? { id: docId, ownerId } : { id: docId },
+      select: { id: true },
+    });
     if (!existing) throw new NotFoundException(`Document ${docId} not found.`);
 
     const updateData: Record<string, any> = {};
@@ -328,10 +341,10 @@ export class DocumentsService {
     return this.formatDocumentRecord(updated);
   }
 
-  async deleteDocument(docId: string) {
+  async deleteDocument(docId: string, ownerId?: string) {
     this.assertSafeDocId(docId);
-    const existing = await this.prisma.document.findUnique({
-      where: { id: docId },
+    const existing = await this.prisma.document.findFirst({
+      where: ownerId ? { id: docId, ownerId } : { id: docId },
       select: { id: true, storageKey: true },
     });
     if (!existing) throw new NotFoundException(`Document ${docId} not found.`);

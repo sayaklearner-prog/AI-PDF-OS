@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { useEditorStore, QrCampaign } from '../../store/editorStore';
-import { getApiUrl, apiRequest, copyToClipboard, triggerBlobDownload, formatBytes } from '../../lib/api';
+import { authFetch, apiRequest, copyToClipboard, triggerBlobDownload, formatBytes } from '../../lib/api';
 import { toast } from '../UI/Toast';
 import {
   QrCode,
@@ -296,7 +296,7 @@ export default function QrStudio({ onRefreshDocs }: { onRefreshDocs?: () => void
   const handleDownloadQr = async (campaign: QrCampaign, format: 'png' | 'svg') => {
     try {
       const qs = new URLSearchParams({ format, size: '1024' });
-      const res = await fetch(`${getApiUrl()}/qr/${campaign.token}/image?${qs.toString()}`);
+      const res = await authFetch(`/qr/${campaign.token}/image?${qs.toString()}`);
       if (!res.ok) throw new Error('Download failed');
       const blob = await res.blob();
       const safeName = (campaign.label || 'document').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -311,7 +311,7 @@ export default function QrStudio({ onRefreshDocs }: { onRefreshDocs?: () => void
     if (!activeCampaign) return;
     setIsStamping(true);
     try {
-      const res = await fetch(`${getApiUrl()}/documents/${activeCampaign.documentId}/stamp-qr`, {
+      const res = await authFetch(`/documents/${activeCampaign.documentId}/stamp-qr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

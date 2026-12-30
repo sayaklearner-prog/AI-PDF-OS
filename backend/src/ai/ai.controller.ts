@@ -4,9 +4,11 @@ import {
   Get,
   Body,
   Param,
+  Req,
   NotFoundException,
   BadRequestException,
   Logger,
+  UseGuards,
 } from '@nestjs/common';
 import { AiService } from './ai.service';
 import { ContractPipelineService } from './orchestrator/contract-pipeline.service';
@@ -14,7 +16,10 @@ import { VectorService } from './services/vector.service';
 import { ComparisonService } from './services/comparison.service';
 import { DocumentsService } from '../documents/documents.service';
 import { PrismaService } from '../prisma.service';
+import { AuthGuard } from '../auth/auth.guard';
+import type { AuthenticatedRequest } from '../auth/auth.guard';
 
+@UseGuards(AuthGuard)
 @Controller('ai')
 export class AiController {
   private readonly logger = new Logger(AiController.name);
@@ -31,9 +36,12 @@ export class AiController {
   @Post('contracts/:id/analyze')
   async analyzeContract(
     @Param('id') documentId: string,
+    @Req() req: AuthenticatedRequest,
     @Body('pdfBase64') pdfBase64?: string,
     @Body('filename') filename?: string,
   ) {
+    // Verify ownership (raises 404 if document belongs to another user)
+    await this.documentsService.getDocument(documentId, req.user.id);
     let buffer: Buffer;
     if (pdfBase64) {
       buffer = Buffer.from(pdfBase64, 'base64');
@@ -56,7 +64,8 @@ export class AiController {
   }
 
   @Get('contracts/:id/status')
-  async getAnalysisStatus(@Param('id') documentId: string) {
+  async getAnalysisStatus(@Param('id') documentId: string, @Req() req: AuthenticatedRequest) {
+    await this.documentsService.getDocument(documentId, req.user.id);
     const analysis = await this.prisma.contractAnalysis.findUnique({
       where: { documentId },
     });
@@ -78,7 +87,8 @@ export class AiController {
   }
 
   @Get('contracts/:id/summary')
-  async getExecutiveSummary(@Param('id') documentId: string) {
+  async getExecutiveSummary(@Param('id') documentId: string, @Req() req: AuthenticatedRequest) {
+    await this.documentsService.getDocument(documentId, req.user.id);
     const analysis = await this.prisma.contractAnalysis.findUnique({
       where: { documentId },
     });
@@ -99,8 +109,10 @@ export class AiController {
   @Post('contracts/:id/chat')
   async contractChat(
     @Param('id') documentId: string,
+    @Req() req: AuthenticatedRequest,
     @Body('query') query: string,
   ) {
+    await this.documentsService.getDocument(documentId, req.user.id);
     if (!query || !query.trim()) {
       throw new BadRequestException('Query cannot be empty.');
     }
@@ -138,7 +150,8 @@ export class AiController {
   }
 
   @Get('contracts/:id/clauses')
-  async getContractClauses(@Param('id') documentId: string) {
+  async getContractClauses(@Param('id') documentId: string, @Req() req: AuthenticatedRequest) {
+    await this.documentsService.getDocument(documentId, req.user.id);
     const analysis = await this.prisma.contractAnalysis.findUnique({
       where: { documentId },
       include: { clauses: { orderBy: [{ riskScore: 'desc' }, { page: 'asc' }] } },
@@ -152,9 +165,14 @@ export class AiController {
   }
 
   @Post('contracts/clauses/:clauseId/accept-rewrite')
-  async acceptRewrite(@Param('clauseId') clauseId: string) {
-    const clause = await this.prisma.clause.findUnique({ where: { id: clauseId } });
-    if (!clause) throw new NotFoundException('Clause not found');
+  async acceptRewrite(@Param('clauseId') clauseId: string, @Req() req: AuthenticatedRequest) {
+    const clause = await this.prisma.clause.findUnique({
+      where: { id: clauseId },
+      include: { contractAnalysis: { include: { document: { select: { ownerId: true } } } } },
+    });
+    if (!clause || clause.contractAnalysis.document.ownerId !== req.user.id) {
+      throw new NotFoundException('Clause not found');
+    }
 
     return this.prisma.clause.update({
       where: { id: clauseId },
@@ -166,9 +184,14 @@ export class AiController {
   }
 
   @Post('contracts/clauses/:clauseId/reject-rewrite')
-  async rejectRewrite(@Param('clauseId') clauseId: string) {
-    const clause = await this.prisma.clause.findUnique({ where: { id: clauseId } });
-    if (!clause) throw new NotFoundException('Clause not found');
+  async rejectRewrite(@Param('clauseId') clauseId: string, @Req() req: AuthenticatedRequest) {
+    const clause = await this.prisma.clause.findUnique({
+      where: { id: clauseId },
+      include: { contractAnalysis: { include: { document: { select: { ownerId: true } } } } },
+    });
+    if (!clause || clause.contractAnalysis.document.ownerId !== req.user.id) {
+      throw new NotFoundException('Clause not found');
+    }
 
     return this.prisma.clause.update({
       where: { id: clauseId },
@@ -180,19 +203,32 @@ export class AiController {
 
   @Post('contracts/compare')
   async compareContracts(
+    @Req() req: AuthenticatedRequest,
     @Body('baseDocumentId') baseDocId: string,
     @Body('targetDocumentId') targetDocId: string,
   ) {
+    await this.documentsService.getDocument(baseDocId, req.user.id);
+    await this.documentsService.getDocument(targetDocId, req.user.id);
     return this.comparisonService.compareContracts(baseDocId, targetDocId);
   }
 
   @Post('query')
-  async queryDocument(@Body('documentId') documentId: string, @Body('query') query: string) {
+  async queryDocument(
+    @Req() req: AuthenticatedRequest,
+    @Body('documentId') documentId: string,
+    @Body('query') query: string,
+  ) {
+    await this.documentsService.getDocument(documentId, req.user.id);
     return this.aiService.queryDocument(documentId, query);
   }
 
   @Post('ingest')
-  async ingestDocument(@Body('documentId') documentId: string, @Body('pages') pages: string[]) {
+  async ingestDocument(
+    @Req() req: AuthenticatedRequest,
+    @Body('documentId') documentId: string,
+    @Body('pages') pages: string[],
+  ) {
+    await this.documentsService.getDocument(documentId, req.user.id);
     return { success: await this.aiService.ingestDocumentText(documentId, pages) };
   }
 }

@@ -223,8 +223,11 @@ export class QrService {
     return this.generateQrDataUrl(url, options);
   }
 
-  async createCampaign(input: CreateQrInput, req?: Request) {
-    const doc = await this.prisma.document.findUnique({ where: { id: input.documentId }, select: { id: true, title: true } });
+  async createCampaign(input: CreateQrInput, req?: Request, ownerId?: string) {
+    const doc = await this.prisma.document.findFirst({
+      where: ownerId ? { id: input.documentId, ownerId } : { id: input.documentId },
+      select: { id: true, title: true },
+    });
     if (!doc) {
       throw new NotFoundException(`Document ${input.documentId} not found.`);
     }
@@ -276,8 +279,9 @@ export class QrService {
     return this.serializeCampaign(record, baseUrl, qrCodeDataUrl, svgMarkup);
   }
 
-  async listCampaigns(req?: Request) {
+  async listCampaigns(req?: Request, ownerId?: string) {
     const records = await this.prisma.qrIntelligence.findMany({
+      where: ownerId ? { document: { ownerId } } : undefined,
       include: {
         document: {
           select: { id: true, title: true, fileSize: true, pageCount: true, createdAt: true },
@@ -333,9 +337,9 @@ export class QrService {
     return `${fallbackBaseUrl.replace(/\/$/, '')}/q/${token}`;
   }
 
-  async updateCampaign(token: string, input: UpdateQrInput, req?: Request) {
-    const existing = await this.prisma.qrIntelligence.findUnique({
-      where: { qrToken: token },
+  async updateCampaign(token: string, input: UpdateQrInput, req?: Request, ownerId?: string) {
+    const existing = await this.prisma.qrIntelligence.findFirst({
+      where: ownerId ? { qrToken: token, document: { ownerId } } : { qrToken: token },
     });
     if (!existing) {
       throw new NotFoundException(`QR campaign ${token} not found.`);
@@ -395,8 +399,10 @@ export class QrService {
     return this.serializeCampaign(updated, scanUrl.replace(/\/(q|qr\/s)\/[^/]+$/, ''), qrCodeDataUrl);
   }
 
-  async deleteCampaign(token: string) {
-    const existing = await this.prisma.qrIntelligence.findUnique({ where: { qrToken: token } });
+  async deleteCampaign(token: string, ownerId?: string) {
+    const existing = await this.prisma.qrIntelligence.findFirst({
+      where: ownerId ? { qrToken: token, document: { ownerId } } : { qrToken: token },
+    });
     if (!existing) {
       throw new NotFoundException(`QR campaign ${token} not found.`);
     }
@@ -404,9 +410,9 @@ export class QrService {
     return { deleted: true, token };
   }
 
-  async getStats(token: string, req?: Request) {
-    const qrIntel = await this.prisma.qrIntelligence.findUnique({
-      where: { qrToken: token },
+  async getStats(token: string, req?: Request, ownerId?: string) {
+    const qrIntel = await this.prisma.qrIntelligence.findFirst({
+      where: ownerId ? { qrToken: token, document: { ownerId } } : { qrToken: token },
       include: {
         document: {
           select: { id: true, title: true, fileSize: true, pageCount: true },

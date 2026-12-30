@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { getApiUrl, triggerBlobDownload, formatBytes } from '../../lib/api';
+import { authFetch, triggerBlobDownload, formatBytes } from '../../lib/api';
 import { toast } from '../UI/Toast';
 import {
   Layers,
@@ -78,7 +78,7 @@ export default function PdfToolsSuite() {
     try {
       const fd = new FormData();
       mergeFiles.forEach((f) => fd.append('files', f));
-      const res = await fetch(`${getApiUrl()}/documents/merge`, { method: 'POST', body: fd });
+      const res = await authFetch('/documents/merge', { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Merge failed');
       triggerBlobDownload(await res.blob(), 'merged.pdf');
       toast.success('PDFs merged successfully!');
@@ -96,7 +96,7 @@ export default function PdfToolsSuite() {
       const fd = new FormData();
       fd.append('files', splitFile);
       fd.append('ranges', splitRanges);
-      const res = await fetch(`${getApiUrl()}/documents/split`, { method: 'POST', body: fd });
+      const res = await authFetch('/documents/split', { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Split failed');
       triggerBlobDownload(await res.blob(), `split_${splitFile.name}`);
       toast.success('Extracted pages downloaded!');
@@ -115,7 +115,7 @@ export default function PdfToolsSuite() {
       const fd = new FormData();
       fd.append('files', compressFile);
       fd.append('quality', compressQuality);
-      const res = await fetch(`${getApiUrl()}/documents/compress`, { method: 'POST', body: fd });
+      const res = await authFetch('/documents/compress', { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Compression failed');
       const before = Number(res.headers.get('X-Original-Size') || compressFile.size);
       const after = Number(res.headers.get('X-Compressed-Size') || 0);
@@ -143,7 +143,7 @@ export default function PdfToolsSuite() {
       fd.append('color', wmColor);
       fd.append('rotation', String(wmRotation));
       fd.append('position', wmPosition);
-      const res = await fetch(`${getApiUrl()}/documents/watermark`, { method: 'POST', body: fd });
+      const res = await authFetch('/documents/watermark', { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Watermark failed');
       triggerBlobDownload(await res.blob(), `watermarked_${wmFile.name}`);
       toast.success('Watermarked PDF downloaded!');
@@ -161,7 +161,7 @@ export default function PdfToolsSuite() {
       const fd = new FormData();
       imgFiles.forEach((f) => fd.append('files', f));
       fd.append('pageMode', imgPageMode);
-      const res = await fetch(`${getApiUrl()}/documents/images-to-pdf`, { method: 'POST', body: fd });
+      const res = await authFetch('/documents/images-to-pdf', { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Conversion failed');
       triggerBlobDownload(await res.blob(), 'images_converted.pdf');
       toast.success('Images converted to PDF!');
@@ -179,7 +179,7 @@ export default function PdfToolsSuite() {
       const fd = new FormData();
       fd.append('files', orgFile);
       fd.append('operations', JSON.stringify(orgPages));
-      const res = await fetch(`${getApiUrl()}/documents/organize`, { method: 'POST', body: fd });
+      const res = await authFetch('/documents/organize', { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || 'Organize failed');
       triggerBlobDownload(await res.blob(), `organized_${orgFile.name}`);
       toast.success('Organized PDF downloaded!');

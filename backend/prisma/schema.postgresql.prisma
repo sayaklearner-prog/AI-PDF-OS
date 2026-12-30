@@ -10,11 +10,14 @@ generator client {
 model User {
   id            String            @id @default(uuid())
   email         String            @unique
+  passwordHash  String?
+  tokenVersion  Int               @default(0)
   name          String?
   avatarUrl     String?
   role          String            @default("MEMBER")
   plan          String            @default("FREE")
   stripeCustId  String?           @unique
+  lastLoginAt   DateTime?
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
   documents     Document[]        @relation("UserDocuments")

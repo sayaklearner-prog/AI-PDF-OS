@@ -2,8 +2,9 @@
 
 import React, { useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEditorStore, PDFDocument } from '../../store/editorStore';
-import { apiRequest } from '../../lib/api';
+import { apiRequest, getAuthToken, clearAuthToken } from '../../lib/api';
 import { toast } from '../../components/UI/Toast';
 import HomeDashboard from '../../components/Dashboard/HomeDashboard';
 import LeftSidebar from '../../components/Editor/LeftSidebar';
@@ -23,6 +24,8 @@ import {
   Moon,
   Sun,
   Home,
+  LogOut,
+  Loader2,
 } from 'lucide-react';
 import { ExecutiveSummary } from '../../components/Dashboard/ExecutiveSummary';
 import { ContractDashboard } from '../../components/Dashboard/ContractDashboard';
@@ -48,41 +51,85 @@ export default function DashboardPage() {
     toggleDarkMode,
   } = useEditorStore();
 
+  const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [authChecked, setAuthChecked] = React.useState(false);
 
-  // Hydrate theme & profile from localStorage
+  // Hydrate theme
   useEffect(() => {
     const savedTheme = window.localStorage.getItem('pdfos_theme');
     if (savedTheme === 'light') setDarkMode(false);
     else setDarkMode(true);
+  }, [setDarkMode]);
 
+  // Enforce login before accessing the workspace
+  useEffect(() => {
+    let cancelled = false;
+    const verifyAuth = async () => {
+      const token = getAuthToken();
+      if (!token) {
+        router.replace('/?auth=login');
+        return;
+      }
+      try {
+        const res = await apiRequest<{ user: { name: string; email: string; role: string } }>('/auth/me');
+        if (cancelled) return;
+        setUserProfile({
+          name: res.user.name,
+          email: res.user.email,
+          role: res.user.role === 'OWNER' ? 'Workspace Owner' : res.user.role === 'ADMIN' ? 'Admin' : 'Member',
+        });
+        setAuthChecked(true);
+      } catch {
+        if (cancelled) return;
+        clearAuthToken();
+        router.replace('/?auth=login');
+      }
+    };
+    verifyAuth();
+
+    const onExpired = () => {
+      toast.warning('Session ended', 'Please sign in again with your Gmail ID and password.');
+      router.replace('/?auth=login');
+    };
+    window.addEventListener('pdfos:auth-expired', onExpired);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('pdfos:auth-expired', onExpired);
+    };
+  }, [router, setUserProfile]);
+
+  const handleSignOut = async () => {
     try {
-      const savedProfile = window.localStorage.getItem('pdfos_profile');
-      if (savedProfile) setUserProfile(JSON.parse(savedProfile));
+      await apiRequest('/auth/logout', { method: 'POST' });
     } catch {
       // ignore
     }
-  }, [setDarkMode, setUserProfile]);
+    clearAuthToken();
+    router.push('/');
+  };
 
   const fetchDocuments = useCallback(async (silent = false) => {
+    if (!authChecked) return;
     if (!silent) setIsLoadingDocs(true);
     try {
       const docs = await apiRequest<PDFDocument[]>('/documents');
       setDocumentsList(docs);
-    } catch (err: any) {
+    } catch {
       if (!silent) {
         toast.warning('Backend offline', 'Could not fetch workspace documents. Check that the backend server is running.');
       }
     } finally {
       if (!silent) setIsLoadingDocs(false);
     }
-  }, [setDocumentsList, setIsLoadingDocs]);
+  }, [authChecked, setDocumentsList, setIsLoadingDocs]);
 
   useEffect(() => {
+    if (!authChecked) return;
     fetchDocuments(false);
     const id = setInterval(() => fetchDocuments(true), 15000);
     return () => clearInterval(id);
-  }, [fetchDocuments]);
+  }, [authChecked, fetchDocuments]);
 
   // ⌘K / Ctrl+K focuses search bar
   useEffect(() => {
@@ -128,6 +175,15 @@ export default function DashboardPage() {
     .slice(0, 2)
     .map((n) => n[0]?.toUpperCase())
     .join('');
+
+  if (!authChecked) {
+    return (
+      <div className="h-screen w-screen flex flex-col items-center justify-center bg-background text-foreground gap-3">
+        <Loader2 size={28} className="animate-spin text-indigo-500" />
+        <p className="text-xs font-medium text-muted-foreground">Verifying your session...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
@@ -184,18 +240,26 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          <div className="p-3.5 border-t border-border bg-secondary/20 dark:bg-black/20">
+          <div className="p-3.5 border-t border-border bg-secondary/20 dark:bg-black/20 flex items-center gap-1.5">
             <button
               onClick={() => setShowSettings(true)}
-              className="flex items-center gap-3 hover:bg-secondary/70 dark:hover:bg-white/5 p-2 rounded-xl transition-colors w-full text-left"
+              className="flex items-center gap-2.5 hover:bg-secondary/70 dark:hover:bg-white/5 p-2 rounded-xl transition-colors flex-1 min-w-0 text-left"
+              title="Open profile & password settings"
             >
               <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-500 to-purple-500 text-white flex items-center justify-center font-bold text-xs shrink-0">
                 {initials}
               </div>
               <div className="flex flex-col flex-1 overflow-hidden">
                 <span className="font-bold text-foreground text-xs truncate">{userProfile.name}</span>
-                <span className="text-[10px] text-indigo-500 dark:text-cyan-400 font-medium truncate">{userProfile.role}</span>
+                <span className="text-[10px] text-muted-foreground font-medium truncate">{userProfile.email}</span>
               </div>
+            </button>
+            <button
+              onClick={handleSignOut}
+              className="p-2 rounded-xl text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0"
+              title="Sign Out"
+            >
+              <LogOut size={15} />
             </button>
           </div>
         </aside>

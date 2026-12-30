@@ -10,10 +10,13 @@ import {
   Res,
   Req,
   NotFoundException,
+  UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { QrService } from './qr.service';
 import { DocumentsService } from '../documents/documents.service';
+import { AuthGuard } from '../auth/auth.guard';
+import type { AuthenticatedRequest } from '../auth/auth.guard';
 
 function escapeHtml(value: string): string {
   return value
@@ -293,11 +296,13 @@ export class QrController {
     private readonly documentsService: DocumentsService,
   ) {}
 
+  @UseGuards(AuthGuard)
   @Get()
-  async listCampaigns(@Req() req: Request) {
-    return this.qrService.listCampaigns(req);
+  async listCampaigns(@Req() req: AuthenticatedRequest) {
+    return this.qrService.listCampaigns(req, req.user.id);
   }
 
+  @UseGuards(AuthGuard)
   @Post('create')
   async createCampaign(
     @Body()
@@ -312,11 +317,12 @@ export class QrController {
       baseUrl?: string | null;
       pageIndex?: number | null;
     },
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
   ) {
-    return this.qrService.createCampaign(body, req);
+    return this.qrService.createCampaign(body, req, req.user.id);
   }
 
+  @UseGuards(AuthGuard)
   @Post('generate')
   async generateQr(
     @Body()
@@ -340,10 +346,11 @@ export class QrController {
     return { dataUrl, svgMarkup, url };
   }
 
+  @UseGuards(AuthGuard)
   @Get(':token/verify')
-  async verifyCampaign(@Param('token') token: string, @Req() req: Request) {
+  async verifyCampaign(@Param('token') token: string, @Req() req: AuthenticatedRequest) {
     const campaign = await this.qrService.getCampaignByToken(token);
-    if (!campaign) {
+    if (!campaign || campaign.document.ownerId !== req.user.id) {
       return {
         ok: false,
         exists: false,
@@ -415,6 +422,7 @@ export class QrController {
     };
   }
 
+  @UseGuards(AuthGuard)
   @Get(':token/image')
   async downloadQrImage(
     @Param('token') token: string,
@@ -422,10 +430,10 @@ export class QrController {
     @Query('size') sizeStr: string,
     @Query('baseUrl') baseUrlOverride: string,
     @Res() res: Response,
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
   ) {
     const campaign = await this.qrService.getCampaignByToken(token);
-    if (!campaign) {
+    if (!campaign || campaign.document.ownerId !== req.user.id) {
       throw new NotFoundException('QR campaign not found.');
     }
 
@@ -456,18 +464,20 @@ export class QrController {
     return res.send(png);
   }
 
+  @UseGuards(AuthGuard)
   @Patch(':token')
   async updateCampaign(
     @Param('token') token: string,
     @Body() body: any,
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
   ) {
-    return this.qrService.updateCampaign(token, body, req);
+    return this.qrService.updateCampaign(token, body, req, req.user.id);
   }
 
+  @UseGuards(AuthGuard)
   @Delete(':token')
-  async deleteCampaign(@Param('token') token: string) {
-    return this.qrService.deleteCampaign(token);
+  async deleteCampaign(@Param('token') token: string, @Req() req: AuthenticatedRequest) {
+    return this.qrService.deleteCampaign(token, req.user.id);
   }
 
   @Post('scan')
@@ -490,9 +500,10 @@ export class QrController {
     return { success };
   }
 
+  @UseGuards(AuthGuard)
   @Get('stats/:token')
-  async getStats(@Param('token') token: string, @Req() req: Request) {
-    return this.qrService.getStats(token, req);
+  async getStats(@Param('token') token: string, @Req() req: AuthenticatedRequest) {
+    return this.qrService.getStats(token, req, req.user.id);
   }
 
   @Get('s/:token/pdf')
