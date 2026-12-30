@@ -1,392 +1,300 @@
+'use client';
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../../store/editorStore';
-import { X, HelpCircle, Eye, Info } from 'lucide-react';
+import { X, Eye, Droplets, Trash2 } from 'lucide-react';
 
 export default function WatermarkModal() {
-  const { 
-    currentDocument, 
-    currentPage, 
-    watermarkConfig, 
-    setWatermarkConfig 
-  } = useEditorStore();
-
-  // Save initial watermark config for restoring on Cancel
+  const { currentDocument, currentPage, watermarkConfig, setWatermarkConfig } = useEditorStore();
   const initialConfig = useRef(watermarkConfig);
-
-  const [pdfRendered, setPdfRendered] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [hasPreview, setHasPreview] = useState(false);
 
-  // Render mini PDF page preview in the modal
   useEffect(() => {
-    if (!watermarkConfig.showModal || !currentDocument || !currentDocument.fileData) return;
+    if (watermarkConfig.showModal) {
+      initialConfig.current = watermarkConfig;
+    }
+  }, [watermarkConfig.showModal]);
 
-    let isCurrent = true;
+  useEffect(() => {
+    if (!watermarkConfig.showModal || !currentDocument?.fileData) return;
+    let cancelled = false;
+
     const renderMiniPreview = async () => {
       try {
         const pdfjsLib = await import('pdfjs-dist');
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-
         const pdfDoc = await pdfjsLib.getDocument({ data: currentDocument.fileData!.slice(0) }).promise;
-        if (!isCurrent) return;
-
-        const pageNum = Math.min(pdfDoc.numPages, currentPage + 1);
-        const page = await pdfDoc.getPage(pageNum);
-        if (!isCurrent) return;
-
+        if (cancelled) return;
+        const page = await pdfDoc.getPage(Math.min(pdfDoc.numPages, currentPage + 1));
+        if (cancelled || !previewCanvasRef.current) return;
+        const viewport = page.getViewport({ scale: 0.48 });
         const canvas = previewCanvasRef.current;
-        if (!canvas) return;
-
-        // Render at a small preview scale (e.g. scale 0.5)
-        const viewport = page.getViewport({ scale: 0.5 });
-        const context = canvas.getContext('2d');
-        if (!context) return;
-
         canvas.width = viewport.width;
         canvas.height = viewport.height;
-
-        const renderContext = {
-          canvasContext: context,
-          viewport: viewport,
-        };
-        await page.render(renderContext).promise;
-        if (isCurrent) {
-          setPdfRendered(true);
-        }
-      } catch (err) {
-        console.error('Preview PDF.js rendering failed', err);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        if (!cancelled) setHasPreview(true);
+      } catch {
+        setHasPreview(false);
       }
     };
 
     renderMiniPreview();
     return () => {
-      isCurrent = false;
+      cancelled = true;
     };
-  }, [watermarkConfig.showModal, currentDocument, currentPage]);
+  }, [watermarkConfig.showModal, currentDocument?.fileData, currentPage]);
 
   if (!watermarkConfig.showModal) return null;
 
-  const handleCancel = () => {
-    // Restore original configuration
-    setWatermarkConfig({ ...initialConfig.current, showModal: false });
-  };
-
-  const handleOk = () => {
-    // Close modal, saving current settings
-    setWatermarkConfig({ showModal: false });
-  };
-
-  const updateConfig = (updates: Partial<typeof watermarkConfig>) => {
-    setWatermarkConfig(updates);
-  };
+  const handleCancel = () => setWatermarkConfig({ ...initialConfig.current, showModal: false });
+  const handleApply = () => setWatermarkConfig({ showModal: false });
+  const handleRemove = () => setWatermarkConfig({ text: '', showModal: false });
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-50 flex items-center justify-center p-4 select-none font-sans text-xs">
-      <div className="w-[850px] h-[550px] bg-[#f3f4f6] dark:bg-[#1f2937] border border-border/80 shadow-2xl rounded-lg overflow-hidden flex flex-col">
-        {/* Header (Acrobat Pro DC Add Watermark theme) */}
-        <div className="bg-[#e5e7eb] dark:bg-[#374151] border-b border-border p-3 px-4 flex items-center justify-between">
-          <span className="font-bold text-foreground flex items-center gap-1.5 text-xs">
-            <span className="w-4 h-4 rounded bg-accent text-accent-foreground flex items-center justify-center text-[10px] font-black">W</span>
-            Add Watermark
-          </span>
-          <button 
+    <div
+      className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[80] flex items-center justify-center p-4"
+      onClick={handleCancel}
+    >
+      <div
+        className="w-full max-w-3xl bg-white border border-slate-200 shadow-2xl rounded-2xl overflow-hidden flex flex-col text-slate-900"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+              <Droplets size={17} />
+            </div>
+            <div>
+              <h3 className="font-bold text-base text-slate-900">Document Watermark</h3>
+              <p className="text-xs text-slate-500">Applied across every page when you save or download.</p>
+            </div>
+          </div>
+          <button
             onClick={handleCancel}
-            className="p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors hover:bg-secondary/40"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
           >
-            <X size={14} />
+            <X size={18} />
           </button>
         </div>
 
-        {/* Modal content body split screen */}
-        <div className="flex-1 flex overflow-hidden">
-          {/* LEFT PANEL: Watermark Configuration options */}
-          <div className="w-[55%] border-r border-border p-4 overflow-y-auto space-y-4 text-foreground/80 dark:text-foreground/90">
-            {/* Source */}
-            <fieldset className="border border-border/60 rounded-lg p-3 pt-2 bg-card/10">
-              <legend className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80 px-2">Source</legend>
-              <div className="space-y-3">
+        {/* Body */}
+        <div className="grid grid-cols-1 md:grid-cols-12">
+          {/* Controls */}
+          <div className="md:col-span-7 p-6 space-y-5 border-b md:border-b-0 md:border-r border-slate-200">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Watermark Text</label>
+              <input
+                type="text"
+                placeholder="e.g. CONFIDENTIAL, DRAFT, DO NOT COPY"
+                value={watermarkConfig.text}
+                onChange={(e) => setWatermarkConfig({ text: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              />
+              <div className="flex gap-1.5 flex-wrap pt-1">
+                {['CONFIDENTIAL', 'DRAFT', 'INTERNAL ONLY', 'SAMPLE'].map((preset) => (
+                  <button
+                    key={preset}
+                    onClick={() => setWatermarkConfig({ text: preset })}
+                    className="px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 text-[10px] font-bold text-slate-600 transition-colors"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2 space-y-1">
+                <label className="text-xs font-semibold text-slate-600">Font Family</label>
+                <select
+                  value={watermarkConfig.fontFamily}
+                  onChange={(e) => setWatermarkConfig({ fontFamily: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
+                >
+                  <option value="Helvetica">Helvetica (Sans)</option>
+                  <option value="Times">Times (Serif)</option>
+                  <option value="Courier">Courier (Mono)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">Size (pt)</label>
+                <input
+                  type="number"
+                  min={12}
+                  max={144}
+                  value={watermarkConfig.fontSize}
+                  onChange={(e) => setWatermarkConfig({ fontSize: parseInt(e.target.value, 10) || 48 })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="font-semibold text-slate-600">Opacity</span>
+                  <span className="font-bold text-slate-900">{Math.round(watermarkConfig.opacity * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={watermarkConfig.opacity}
+                  onChange={(e) => setWatermarkConfig({ opacity: parseFloat(e.target.value) })}
+                  className="w-full accent-indigo-600"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="font-semibold text-slate-600">Scale</span>
+                  <span className="font-bold text-slate-900">{watermarkConfig.scale}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={25}
+                  max={200}
+                  step={5}
+                  value={watermarkConfig.scale}
+                  onChange={(e) => setWatermarkConfig({ scale: parseInt(e.target.value, 10) })}
+                  className="w-full accent-indigo-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-slate-600 block">Rotation</span>
+                <div className="flex gap-1">
+                  {[-45, 0, 45].map((deg) => (
+                    <button
+                      key={deg}
+                      onClick={() => setWatermarkConfig({ rotation: deg })}
+                      className={`flex-1 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                        watermarkConfig.rotation === deg
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {deg}°
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-slate-600 block">Color</span>
                 <div className="flex items-center gap-2">
-                  <input type="radio" id="src-text" name="wm-source" defaultChecked className="accent-accent" />
-                  <label htmlFor="src-text" className="font-bold">Text:</label>
-                  <input 
-                    type="text" 
-                    placeholder="CONFIDENTIAL" 
-                    value={watermarkConfig.text} 
-                    onChange={(e) => updateConfig({ text: e.target.value })}
-                    className="flex-1 min-w-0 bg-white dark:bg-card border border-border/60 rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-accent"
+                  <input
+                    type="color"
+                    value={watermarkConfig.color}
+                    onChange={(e) => setWatermarkConfig({ color: e.target.value })}
+                    className="w-10 h-8 rounded-lg border border-slate-200 cursor-pointer bg-white"
                   />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 items-center">
-                  <div className="flex flex-col gap-1 col-span-2">
-                    <label className="text-[10px] text-muted-foreground">Font</label>
-                    <select
-                      value={watermarkConfig.fontFamily}
-                      onChange={(e) => updateConfig({ fontFamily: e.target.value })}
-                      className="bg-white dark:bg-card border border-border/60 rounded px-2 py-1 text-xs text-foreground focus:outline-none"
-                    >
-                      {['Inter', 'Roboto', 'Arial', 'Times New Roman', 'Courier New', 'Georgia', 'Verdana'].map(f => (
-                        <option key={f} value={f}>{f}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] text-muted-foreground">Size</label>
-                    <input 
-                      type="number" 
-                      min="8" 
-                      max="144" 
-                      value={watermarkConfig.fontSize}
-                      onChange={(e) => updateConfig({ fontSize: parseInt(e.target.value) || 24 })}
-                      className="bg-white dark:bg-card border border-border/60 rounded px-2 py-1 text-xs text-foreground focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-muted-foreground">Font Color:</span>
-                  <div className="flex items-center gap-2">
-                    <input 
-                      type="color" 
-                      value={watermarkConfig.color}
-                      onChange={(e) => updateConfig({ color: e.target.value })}
-                      className="w-10 h-6 bg-white dark:bg-card border border-border/60 rounded px-0.5 cursor-pointer focus:outline-none"
-                    />
-                    <span className="font-mono text-[10px] uppercase text-muted-foreground">{watermarkConfig.color}</span>
-                  </div>
+                  <span className="text-xs font-mono text-slate-500 uppercase">{watermarkConfig.color}</span>
                 </div>
               </div>
-            </fieldset>
+            </div>
 
-            {/* Appearance */}
-            <fieldset className="border border-border/60 rounded-lg p-3 pt-2 bg-card/10">
-              <legend className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80 px-2">Appearance</legend>
-              <div className="space-y-4">
-                {/* Rotation */}
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex justify-between items-center text-[10px]">
-                    <span className="text-muted-foreground">Rotation angle:</span>
-                    <span className="font-bold">{watermarkConfig.rotation}°</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button 
-                      onClick={() => updateConfig({ rotation: -45 })}
-                      className={`px-2 py-1 border rounded text-[10px] flex-1 ${watermarkConfig.rotation === -45 ? 'bg-accent/15 border-accent text-accent' : 'bg-white dark:bg-card border-border/60 hover:bg-secondary/40'}`}
-                    >
-                      -45°
-                    </button>
-                    <button 
-                      onClick={() => updateConfig({ rotation: 0 })}
-                      className={`px-2 py-1 border rounded text-[10px] flex-1 ${watermarkConfig.rotation === 0 ? 'bg-accent/15 border-accent text-accent' : 'bg-white dark:bg-card border-border/60 hover:bg-secondary/40'}`}
-                    >
-                      0° (None)
-                    </button>
-                    <button 
-                      onClick={() => updateConfig({ rotation: 45 })}
-                      className={`px-2 py-1 border rounded text-[10px] flex-1 ${watermarkConfig.rotation === 45 ? 'bg-accent/15 border-accent text-accent' : 'bg-white dark:bg-card border-border/60 hover:bg-secondary/40'}`}
-                    >
-                      45°
-                    </button>
-                    <div className="flex items-center gap-1 ml-2">
-                      <span className="text-[10px] text-muted-foreground">Custom:</span>
-                      <input 
-                        type="number" 
-                        min="-180" 
-                        max="180" 
-                        value={watermarkConfig.rotation}
-                        onChange={(e) => updateConfig({ rotation: parseInt(e.target.value) || 0 })}
-                        className="w-12 bg-white dark:bg-card border border-border/60 rounded px-1.5 py-0.5 text-xs text-foreground focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Opacity */}
-                <div className="flex flex-col gap-1">
-                  <div className="flex justify-between items-center text-[10px]">
-                    <span className="text-muted-foreground">Opacity:</span>
-                    <span className="font-bold">{Math.round(watermarkConfig.opacity * 100)}%</span>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <input 
-                      type="range" 
-                      min="0" 
-                      max="100" 
-                      value={watermarkConfig.opacity * 100}
-                      onChange={(e) => updateConfig({ opacity: parseFloat(e.target.value) / 100 })}
-                      className="flex-1 accent-accent h-1.5 rounded bg-secondary"
-                    />
-                    <input 
-                      type="number" 
-                      min="0" 
-                      max="100" 
-                      value={Math.round(watermarkConfig.opacity * 100)}
-                      onChange={(e) => updateConfig({ opacity: (parseInt(e.target.value) || 0) / 100 })}
-                      className="w-12 bg-white dark:bg-card border border-border/60 rounded px-1.5 py-0.5 text-xs text-foreground focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Scale */}
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="text-muted-foreground">Scale relative to page:</span>
-                  <div className="flex items-center gap-1.5">
-                    <input 
-                      type="range" 
-                      min="10" 
-                      max="200" 
-                      value={watermarkConfig.scale}
-                      onChange={(e) => updateConfig({ scale: parseInt(e.target.value) || 100 })}
-                      className="w-24 accent-accent h-1.5 rounded bg-secondary"
-                    />
-                    <span className="font-bold text-foreground">{watermarkConfig.scale}%</span>
-                  </div>
-                </div>
-
-                {/* Location */}
-                <div className="flex items-center gap-4 text-[10px] pt-1">
-                  <span className="text-muted-foreground">Location:</span>
-                  <div className="flex items-center gap-1.5">
-                    <input 
-                      type="radio" 
-                      id="loc-top" 
-                      name="wm-location" 
-                      checked={watermarkConfig.location === 'top'} 
-                      onChange={() => updateConfig({ location: 'top' })}
-                      className="accent-accent"
-                    />
-                    <label htmlFor="loc-top" className="font-semibold cursor-pointer">Appear on top of page</label>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <input 
-                      type="radio" 
-                      id="loc-behind" 
-                      name="wm-location" 
-                      checked={watermarkConfig.location === 'behind'} 
-                      onChange={() => updateConfig({ location: 'behind' })}
-                      className="accent-accent"
-                    />
-                    <label htmlFor="loc-behind" className="font-semibold cursor-pointer">Appear behind page</label>
-                  </div>
-                </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">Vertical Position</label>
+                <select
+                  value={watermarkConfig.verticalAlign}
+                  onChange={(e) => setWatermarkConfig({ verticalAlign: e.target.value as any })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
+                >
+                  <option value="center">Center</option>
+                  <option value="top">Top</option>
+                  <option value="bottom">Bottom</option>
+                </select>
               </div>
-            </fieldset>
-
-            {/* Position */}
-            <fieldset className="border border-border/60 rounded-lg p-3 pt-2 bg-card/10">
-              <legend className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80 px-2">Position</legend>
-              <div className="space-y-3">
-                {/* Vertical distance */}
-                <div className="grid grid-cols-3 gap-2 items-center">
-                  <label className="text-[10px] text-muted-foreground">Vertical:</label>
-                  <input 
-                    type="number" 
-                    value={watermarkConfig.verticalOffset}
-                    onChange={(e) => updateConfig({ verticalOffset: parseInt(e.target.value) || 0 })}
-                    className="bg-white dark:bg-card border border-border/60 rounded px-2 py-0.5 text-xs text-foreground focus:outline-none"
-                    placeholder="Offset (px)"
-                  />
-                  <select
-                    value={watermarkConfig.verticalAlign}
-                    onChange={(e) => updateConfig({ verticalAlign: e.target.value as any })}
-                    className="bg-white dark:bg-card border border-border/60 rounded px-1.5 py-0.5 text-[10px] text-foreground focus:outline-none"
-                  >
-                    <option value="center">from Center</option>
-                    <option value="top">from Top</option>
-                    <option value="bottom">from Bottom</option>
-                  </select>
-                </div>
-
-                {/* Horizontal distance */}
-                <div className="grid grid-cols-3 gap-2 items-center">
-                  <label className="text-[10px] text-muted-foreground">Horizontal:</label>
-                  <input 
-                    type="number" 
-                    value={watermarkConfig.horizontalOffset}
-                    onChange={(e) => updateConfig({ horizontalOffset: parseInt(e.target.value) || 0 })}
-                    className="bg-white dark:bg-card border border-border/60 rounded px-2 py-0.5 text-xs text-foreground focus:outline-none"
-                    placeholder="Offset (px)"
-                  />
-                  <select
-                    value={watermarkConfig.horizontalAlign}
-                    onChange={(e) => updateConfig({ horizontalAlign: e.target.value as any })}
-                    className="bg-white dark:bg-card border border-border/60 rounded px-1.5 py-0.5 text-[10px] text-foreground focus:outline-none"
-                  >
-                    <option value="center">from Center</option>
-                    <option value="left">from Left</option>
-                    <option value="right">from Right</option>
-                  </select>
-                </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-600">Layering</label>
+                <select
+                  value={watermarkConfig.location}
+                  onChange={(e) => setWatermarkConfig({ location: e.target.value as any })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900"
+                >
+                  <option value="top">In front of text</option>
+                  <option value="behind">Behind page content</option>
+                </select>
               </div>
-            </fieldset>
+            </div>
           </div>
 
-          {/* RIGHT PANEL: Live preview */}
-          <div className="w-[45%] bg-[#dfdfdf] dark:bg-[#111827] flex flex-col p-4 justify-between items-center relative overflow-hidden">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 mb-2 flex items-center gap-1 self-start">
-              <Eye size={12} /> Real-Time Preview
+          {/* Live Preview */}
+          <div className="md:col-span-5 bg-[#eef1f5] p-6 flex flex-col items-center justify-center gap-3">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 self-start">
+              <Eye size={12} /> Live Preview
             </span>
-
-            {/* Preview Frame */}
-            <div className="relative border border-border shadow-md bg-white w-[250px] aspect-[1/1.3] rounded-sm flex items-center justify-center overflow-hidden select-none">
-              {currentDocument?.fileData ? (
+            <div className="relative w-[220px] aspect-[1/1.38] bg-white rounded-md shadow-xl border border-slate-200 overflow-hidden flex items-center justify-center">
+              {hasPreview ? (
                 <canvas ref={previewCanvasRef} className="w-full h-full object-contain" />
               ) : (
-                <div className="text-[10px] text-muted-foreground p-4 text-center">
-                  Preview Document Page Mockup
+                <div className="p-6 space-y-2 w-full opacity-40">
+                  <div className="h-3 bg-slate-300 rounded w-3/4" />
+                  <div className="h-2 bg-slate-200 rounded w-full" />
+                  <div className="h-2 bg-slate-200 rounded w-5/6" />
+                  <div className="h-2 bg-slate-200 rounded w-full" />
+                  <div className="h-2 bg-slate-200 rounded w-2/3" />
                 </div>
               )}
-
-              {/* Watermark Live Overlay */}
               {watermarkConfig.text && (
-                <div 
-                  className="absolute pointer-events-none select-none font-bold uppercase whitespace-nowrap"
+                <span
+                  className="absolute font-bold uppercase whitespace-nowrap pointer-events-none select-none"
                   style={{
-                    left: watermarkConfig.horizontalAlign === 'left' ? `${watermarkConfig.horizontalOffset * 0.4}px` : watermarkConfig.horizontalAlign === 'right' ? 'auto' : '50%',
-                    right: watermarkConfig.horizontalAlign === 'right' ? `${watermarkConfig.horizontalOffset * 0.4}px` : 'auto',
-                    top: watermarkConfig.verticalAlign === 'top' ? `${watermarkConfig.verticalOffset * 0.4}px` : watermarkConfig.verticalAlign === 'bottom' ? 'auto' : '50%',
-                    bottom: watermarkConfig.verticalAlign === 'bottom' ? `${watermarkConfig.verticalOffset * 0.4}px` : 'auto',
-                    transform: `
-                      translate(
-                        ${watermarkConfig.horizontalAlign === 'center' ? '-50%' : '0px'}, 
-                        ${watermarkConfig.verticalAlign === 'center' ? '-50%' : '0px'}
-                      ) 
-                      rotate(${watermarkConfig.rotation}deg) 
-                      scale(${(watermarkConfig.scale / 100) * 0.4})
-                    `,
-                    opacity: watermarkConfig.opacity,
-                    fontFamily: watermarkConfig.fontFamily,
-                    fontSize: `${watermarkConfig.fontSize}px`,
                     color: watermarkConfig.color,
-                    zIndex: watermarkConfig.location === 'behind' ? 0 : 10
+                    opacity: watermarkConfig.opacity,
+                    fontSize: `${watermarkConfig.fontSize * (watermarkConfig.scale / 100) * 0.38}px`,
+                    transform: `rotate(${watermarkConfig.rotation}deg)`,
+                    top:
+                      watermarkConfig.verticalAlign === 'top'
+                        ? '16%'
+                        : watermarkConfig.verticalAlign === 'bottom'
+                          ? '84%'
+                          : '50%',
+                    left: '50%',
+                    translate: '-50% -50%',
+                    fontFamily: watermarkConfig.fontFamily,
                   }}
                 >
                   {watermarkConfig.text}
-                </div>
+                </span>
               )}
-            </div>
-
-            {/* Preview controls */}
-            <div className="text-[10px] text-muted-foreground mt-2 flex items-center gap-1 bg-card/30 p-1.5 rounded border border-border/40">
-              <Info size={11} className="text-accent" />
-              <span>Preview page watermark scaling is optimized.</span>
             </div>
           </div>
         </div>
 
-        {/* Footer (OK, Apply, Cancel) */}
-        <div className="bg-[#e5e7eb] dark:bg-[#374151] border-t border-border p-3 px-4 flex items-center justify-end gap-2">
-          <button 
-            onClick={handleCancel}
-            className="py-1 px-3 border border-border/80 bg-white dark:bg-card hover:bg-secondary/40 text-foreground font-semibold rounded text-xs transition-colors"
-          >
-            Cancel
-          </button>
-          <button 
-            onClick={handleOk}
-            className="py-1 px-3 bg-accent text-accent-foreground font-semibold rounded hover:opacity-90 text-xs transition-colors shadow-sm"
-          >
-            OK
-          </button>
+        {/* Footer */}
+        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+          <div>
+            {watermarkConfig.text && (
+              <button
+                onClick={handleRemove}
+                className="px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-1.5"
+              >
+                <Trash2 size={13} /> Clear Watermark
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              onClick={handleCancel}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200/70"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleApply}
+              className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm"
+            >
+              Apply Watermark
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -1,18 +1,37 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { useEditorStore, CanvasItem, ToolType } from '../../store/editorStore';
+import { useEditorStore } from '../../store/editorStore';
 import { authFetch, triggerBlobDownload } from '../../lib/api';
 import { toast } from '../UI/Toast';
 import SignaturePad from './SignaturePad';
+import EditorPageCanvas from './EditorPageCanvas';
+import {
+  EditorAnnotation,
+  EditorPageDescriptor,
+  EditorTool,
+  EDITOR_COLOR_PRESETS,
+  FontFamilyOption,
+  STAMP_PRESETS,
+  TextAlignOption,
+  makeUid,
+} from '../../lib/pdfEditorTypes';
+import { compileEditedPdf } from '../../lib/pdfExporter';
 import {
   MousePointer2,
   Type,
   Highlighter,
+  Eraser,
   PenLine,
+  Square,
+  Circle,
+  Minus,
+  ArrowUpRight,
+  Image as ImageIcon,
+  Stamp,
   PenTool,
   QrCode,
-  Trash2,
+  Droplets,
   Undo2,
   Redo2,
   ZoomIn,
@@ -21,99 +40,111 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Save,
   Search,
-  Droplets,
   PanelLeft,
+  PanelRight,
   Loader2,
   FileWarning,
-  X,
   Upload,
+  X,
+  Trash2,
+  Copy,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  Bold,
+  Italic,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Maximize2,
+  FileText,
+  Layers,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
-import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
 
-function hexToRgbNorm(hex = '#6366f1'): [number, number, number] {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return [0.39, 0.4, 0.95];
-  return [
-    parseInt(clean.slice(0, 2), 16) / 255,
-    parseInt(clean.slice(2, 4), 16) / 255,
-    parseInt(clean.slice(4, 6), 16) / 255,
-  ];
+interface HistorySnapshot {
+  pages: EditorPageDescriptor[];
+  annotations: EditorAnnotation[];
 }
 
 export default function PdfViewerEditor() {
   const {
     currentDocument,
     setCurrentDocument,
+    documentsList,
+    setDocumentsList,
     currentPage,
     setCurrentPage,
-    totalPages,
     setTotalPages,
-    zoomLevel,
-    setZoomLevel,
-    activeTool,
-    setActiveTool,
-    brushColor,
-    setBrushColor,
-    brushWidth,
-    setBrushWidth,
-    fontSize,
-    setFontSize,
-    canvasItems,
-    addCanvasItem,
-    updateCanvasItem,
-    removeCanvasItem,
-    selectedItemId,
-    setSelectedItemId,
-    undoStack,
-    redoStack,
-    undo,
-    redo,
-    pushHistory,
     watermarkConfig,
     setWatermarkConfig,
     savedSignatures,
-    pendingSignatureUrl,
-    setPendingSignatureUrl,
     showSignaturePad,
     setShowSignaturePad,
     qrConfig,
+    setActiveTab,
+    activeTool: storeActiveTool,
+    setActiveTool: setStoreActiveTool,
   } = useEditorStore();
 
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [pdfDoc, setPdfDoc] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [rotation, setRotation] = useState(0);
-  const [showThumbnails, setShowThumbnails] = useState(true);
-  const [thumbnails, setThumbnails] = useState<string[]>([]);
-  const [pageSize, setPageSize] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
+
+  const [pages, setPages] = useState<EditorPageDescriptor[]>([]);
+  const [annotations, setAnnotations] = useState<EditorAnnotation[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
+
+  const [activeTool, setActiveTool] = useState<EditorTool>('select');
+  const [activeColor, setActiveColor] = useState('#0f172a');
+  const [activeStrokeWidth, setActiveStrokeWidth] = useState(2.5);
+  const [activeFontSize, setActiveFontSize] = useState(14);
+  const [activeStamp, setActiveStamp] = useState(STAMP_PRESETS[0]);
+  const [pendingSignatureUrl, setPendingSignatureUrl] = useState<string | null>(null);
+  const [pendingImageUrl, setPendingImageUrl] = useState<string | null>(null);
+
+  const [zoomScale, setZoomScale] = useState(1.15);
+  const [basePageWidth, setBasePageWidth] = useState(595.28);
+  const [showLeftRail, setShowLeftRail] = useState(true);
+  const [showRightRail, setShowRightRail] = useState(true);
+  const [showShapesMenu, setShowShapesMenu] = useState(false);
+  const [showStampsMenu, setShowStampsMenu] = useState(false);
+
+  const [thumbnails, setThumbnails] = useState<Record<number, string>>({});
+  const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+
+  // Search state
   const [showSearch, setShowSearch] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [searchHits, setSearchHits] = useState<number[]>([]);
-  const [searchHitIdx, setSearchHitIdx] = useState(0);
+  const [searchHitUids, setSearchHitUids] = useState<string[]>([]);
+  const [searchIdx, setSearchIdx] = useState(0);
   const pageTextsRef = useRef<string[]>([]);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const overlayRef = useRef<HTMLDivElement | null>(null);
-  const renderTaskRef = useRef<any>(null);
-  const drawingRef = useRef<{ active: boolean; points: { x: number; y: number }[] }>({
-    active: false,
-    points: [],
-  });
-  const [liveStroke, setLiveStroke] = useState<{ x: number; y: number }[]>([]);
-  const [highlightDraft, setHighlightDraft] = useState<{
-    startX: number;
-    startY: number;
-    curX: number;
-    curY: number;
-  } | null>(null);
-  const dragRef = useRef<{
-    id: string;
-    offsetX: number;
-    offsetY: number;
-  } | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pageRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const registerPageRef = useCallback((uid: string, el: HTMLDivElement | null) => {
+    if (el) pageRefsMap.current.set(uid, el);
+    else pageRefsMap.current.delete(uid);
+  }, []);
+
+  // Pick up "Stamp onto PDF Page" intent from LeftSidebar QR drawer
+  useEffect(() => {
+    if (storeActiveTool === 'qr' && qrConfig.qrCodeDataUrl) {
+      setActiveTool('qr');
+      setStoreActiveTool('select');
+    }
+  }, [storeActiveTool, qrConfig.qrCodeDataUrl, setStoreActiveTool]);
 
   // Load PDF bytes from store or backend
   useEffect(() => {
@@ -124,9 +155,14 @@ export default function PdfViewerEditor() {
       setIsLoading(true);
       setLoadError(null);
       setPdfDoc(null);
-      setThumbnails([]);
+      setAnnotations([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedId(null);
+      setIsDirty(false);
+      setThumbnails({});
       pageTextsRef.current = [];
-      setSearchHits([]);
+      setSearchHitUids([]);
 
       try {
         let bytes: Uint8Array;
@@ -137,41 +173,44 @@ export default function PdfViewerEditor() {
           if (!res.ok) {
             throw new Error(
               res.status === 404
-                ? 'This PDF file is not stored on the server disk. Re-upload it to view and edit.'
+                ? 'This PDF file is missing from storage. Re-upload it below to start editing.'
                 : `Failed to fetch PDF (${res.status})`,
             );
           }
-          const ab = await res.arrayBuffer();
-          bytes = new Uint8Array(ab);
+          bytes = new Uint8Array(await res.arrayBuffer());
         }
-
         if (cancelled) return;
         setPdfBytes(bytes);
 
         const pdfjsLib = await import('pdfjs-dist');
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-
         const loaded = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
         if (cancelled) return;
 
         setPdfDoc(loaded);
         setTotalPages(loaded.numPages);
-        if (currentPage >= loaded.numPages) setCurrentPage(0);
+        setPages(
+          Array.from({ length: loaded.numPages }, (_, i) => ({
+            uid: `src_${i}_${Date.now().toString(36)}`,
+            kind: 'source' as const,
+            sourceIndex: i,
+            rotation: 0,
+          })),
+        );
+        setCurrentPage(0);
 
-        // Extract text in background for instant search
+        // Extract text in background for instant multi-page search
         const texts: string[] = [];
         for (let i = 1; i <= loaded.numPages; i++) {
           const p = await loaded.getPage(i);
           const tc = await p.getTextContent();
           texts.push(tc.items.map((it: any) => it.str).join(' '));
         }
-        if (!cancelled) {
-          pageTextsRef.current = texts;
-        }
+        if (!cancelled) pageTextsRef.current = texts;
       } catch (err: any) {
         if (!cancelled) {
           console.error('PDF load error:', err);
-          setLoadError(err?.message || 'Unable to render this PDF.');
+          setLoadError(err?.message || 'Unable to load this PDF.');
         }
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -182,140 +221,402 @@ export default function PdfViewerEditor() {
     return () => {
       cancelled = true;
     };
-  }, [currentDocument?.id, currentDocument?.fileData]);
+  }, [currentDocument?.id]);
 
-  // Render thumbnails lazily (first 24 pages for crisp speed)
+  // Build crisp thumbnails for source pages lazily
   useEffect(() => {
     if (!pdfDoc) return;
     let cancelled = false;
-    const maxThumbs = Math.min(pdfDoc.numPages, 24);
+    const count = Math.min(pdfDoc.numPages, 40);
 
-    const buildThumbs = async () => {
-      const urls: string[] = [];
-      for (let i = 1; i <= maxThumbs; i++) {
+    const build = async () => {
+      for (let i = 0; i < count; i++) {
         if (cancelled) return;
         try {
-          const page = await pdfDoc.getPage(i);
-          const vp = page.getViewport({ scale: 0.22 });
+          const p = await pdfDoc.getPage(i + 1);
+          const vp = p.getViewport({ scale: 0.24 });
           const c = document.createElement('canvas');
           c.width = vp.width;
           c.height = vp.height;
           const ctx = c.getContext('2d');
           if (ctx) {
-            await page.render({ canvasContext: ctx, viewport: vp }).promise;
-            urls.push(c.toDataURL('image/jpeg', 0.72));
+            await p.render({ canvasContext: ctx, viewport: vp }).promise;
+            const url = c.toDataURL('image/jpeg', 0.78);
+            if (!cancelled) setThumbnails((prev) => ({ ...prev, [i]: url }));
           }
         } catch {
-          urls.push('');
+          // ignore
         }
       }
-      if (!cancelled) setThumbnails(urls);
     };
-
-    buildThumbs();
+    build();
     return () => {
       cancelled = true;
     };
   }, [pdfDoc]);
 
-  // Render active page
+  // Track visible page on continuous vertical scroll
   useEffect(() => {
-    if (!pdfDoc || !canvasRef.current) return;
-    let cancelled = false;
-
-    const renderPage = async () => {
-      try {
-        if (renderTaskRef.current) {
-          try {
-            renderTaskRef.current.cancel();
-          } catch {
-            // ignore
+    const container = scrollContainerRef.current;
+    if (!container || pages.length === 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestIdx = -1;
+        let bestRatio = 0;
+        for (const entry of entries) {
+          if (entry.intersectionRatio > bestRatio) {
+            const uid = (entry.target as HTMLElement).dataset.pageUid;
+            const idx = pages.findIndex((p) => p.uid === uid);
+            if (idx !== -1) {
+              bestRatio = entry.intersectionRatio;
+              bestIdx = idx;
+            }
           }
         }
-        const safePage = Math.min(pdfDoc.numPages, Math.max(1, currentPage + 1));
-        const page = await pdfDoc.getPage(safePage);
-        if (cancelled) return;
+        if (bestIdx !== -1) setCurrentPage(bestIdx);
+      },
+      { root: container, threshold: [0.25, 0.5, 0.75] },
+    );
 
-        const baseScale = 1.35 * (zoomLevel / 100);
-        const vp = page.getViewport({ scale: baseScale, rotation });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    pages.forEach((p) => {
+      const el = pageRefsMap.current.get(p.uid);
+      if (el) observer.observe(el);
+    });
+    return () => observer.disconnect();
+  }, [pages, setCurrentPage]);
 
-        const canvas = canvasRef.current!;
-        canvas.width = Math.floor(vp.width * dpr);
-        canvas.height = Math.floor(vp.height * dpr);
-        canvas.style.width = `${vp.width}px`;
-        canvas.style.height = `${vp.height}px`;
-        setPageSize({ w: vp.width, h: vp.height });
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-        const task = page.render({ canvasContext: ctx, viewport: vp });
-        renderTaskRef.current = task;
-        await task.promise;
-      } catch (err: any) {
-        if (err?.name !== 'RenderingCancelledException') {
-          console.error('Page render failed:', err);
-        }
+  const scrollToPage = useCallback(
+    (index: number) => {
+      const safe = Math.max(0, Math.min(pages.length - 1, index));
+      const p = pages[safe];
+      if (!p) return;
+      const el = pageRefsMap.current.get(p.uid);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        setCurrentPage(safe);
       }
-    };
+    },
+    [pages, setCurrentPage],
+  );
 
-    renderPage();
-    return () => {
-      cancelled = true;
+  // History helpers
+  const pushUndo = useCallback(() => {
+    setUndoStack((prev) => [...prev.slice(-39), { pages, annotations }]);
+    setRedoStack([]);
+  }, [pages, annotations]);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setRedoStack((r) => [...r, { pages, annotations }]);
+      setPages(last.pages);
+      setAnnotations(last.annotations);
+      setTotalPages(last.pages.length);
+      return prev.slice(0, -1);
+    });
+  }, [pages, annotations, setTotalPages]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      setUndoStack((u) => [...u, { pages, annotations }]);
+      setPages(next.pages);
+      setAnnotations(next.annotations);
+      setTotalPages(next.pages.length);
+      return prev.slice(0, -1);
+    });
+  }, [pages, annotations, setTotalPages]);
+
+  // Annotation mutations
+  const addAnnotation = useCallback(
+    (ann: EditorAnnotation) => {
+      pushUndo();
+      setAnnotations((prev) => [...prev, ann]);
+      setIsDirty(true);
+    },
+    [pushUndo],
+  );
+
+  const updateAnnotation = useCallback(
+    (id: string, updates: Partial<EditorAnnotation>, shouldPush = false) => {
+      if (shouldPush) pushUndo();
+      setAnnotations((prev) => prev.map((a) => (a.id === id ? { ...a, ...updates } : a)));
+      setIsDirty(true);
+    },
+    [pushUndo],
+  );
+
+  const deleteAnnotation = useCallback(
+    (id: string) => {
+      pushUndo();
+      setAnnotations((prev) => prev.filter((a) => a.id !== id));
+      setSelectedId((cur) => (cur === id ? null : cur));
+      setIsDirty(true);
+    },
+    [pushUndo],
+  );
+
+  const duplicateAnnotation = useCallback(
+    (id: string) => {
+      const target = annotations.find((a) => a.id === id);
+      if (!target) return;
+      const copy: EditorAnnotation = {
+        ...target,
+        id: makeUid('dup'),
+        x: Math.min(0.88, target.x + 0.03),
+        y: Math.min(0.88, target.y + 0.03),
+        ...(target.x2 !== undefined ? { x2: Math.min(0.98, target.x2 + 0.03) } : {}),
+        ...(target.y2 !== undefined ? { y2: Math.min(0.98, target.y2 + 0.03) } : {}),
+      };
+      addAnnotation(copy);
+      setSelectedId(copy.id);
+    },
+    [annotations, addAnnotation],
+  );
+
+  // Page management actions
+  const rotatePage = (uid: string) => {
+    pushUndo();
+    setPages((prev) => prev.map((p) => (p.uid === uid ? { ...p, rotation: (p.rotation + 90) % 360 } : p)));
+    setIsDirty(true);
+  };
+
+  const movePage = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= pages.length) return;
+    pushUndo();
+    const copy = [...pages];
+    [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+    setPages(copy);
+    setIsDirty(true);
+  };
+
+  const duplicatePage = (idx: number) => {
+    const orig = pages[idx];
+    if (!orig) return;
+    pushUndo();
+    const newUid = makeUid('pg');
+    const copyPage: EditorPageDescriptor = { ...orig, uid: newUid };
+    const nextPages = [...pages.slice(0, idx + 1), copyPage, ...pages.slice(idx + 1)];
+    const clonedAnns = annotations
+      .filter((a) => a.pageUid === orig.uid)
+      .map((a) => ({ ...a, id: makeUid('ann'), pageUid: newUid }));
+    setPages(nextPages);
+    setAnnotations((prev) => [...prev, ...clonedAnns]);
+    setTotalPages(nextPages.length);
+    setIsDirty(true);
+    toast.success('Page duplicated');
+  };
+
+  const deletePage = (idx: number) => {
+    if (pages.length <= 1) {
+      toast.warning('Cannot delete last page', 'A PDF must contain at least one page.');
+      return;
+    }
+    const target = pages[idx];
+    pushUndo();
+    const nextPages = pages.filter((_, i) => i !== idx);
+    setPages(nextPages);
+    setAnnotations((prev) => prev.filter((a) => a.pageUid !== target.uid));
+    setTotalPages(nextPages.length);
+    setCurrentPage(Math.min(currentPage, nextPages.length - 1));
+    setIsDirty(true);
+  };
+
+  const insertBlankPage = (afterIdx: number) => {
+    pushUndo();
+    const blank: EditorPageDescriptor = {
+      uid: makeUid('blk'),
+      kind: 'blank',
+      sourceIndex: -1,
+      rotation: 0,
     };
-  }, [pdfDoc, currentPage, zoomLevel, rotation]);
+    const nextPages = [...pages.slice(0, afterIdx + 1), blank, ...pages.slice(afterIdx + 1)];
+    setPages(nextPages);
+    setTotalPages(nextPages.length);
+    setIsDirty(true);
+    setTimeout(() => scrollToPage(afterIdx + 1), 100);
+    toast.success('Blank page added');
+  };
+
+  // Compile PDF once for both Save & Download
+  const buildPdfBytes = useCallback(async () => {
+    if (!pdfBytes) throw new Error('PDF not loaded yet.');
+    return compileEditedPdf(pdfBytes, pages, annotations, watermarkConfig.text?.trim() ? watermarkConfig : null);
+  }, [pdfBytes, pages, annotations, watermarkConfig]);
+
+  // Save directly back to Workspace / Supabase (so linked QR codes auto-update!)
+  const handleSaveToWorkspace = useCallback(async () => {
+    if (!currentDocument || !pdfBytes) return;
+    setIsSaving(true);
+    try {
+      const compiled = await buildPdfBytes();
+      const blob = new Blob([new Uint8Array(compiled)], { type: 'application/pdf' });
+      const fd = new FormData();
+      fd.append('files', blob, currentDocument.title || 'document.pdf');
+      fd.append('docId', currentDocument.id);
+      fd.append('title', currentDocument.title || 'document.pdf');
+
+      const res = await authFetch('/documents/upload', { method: 'POST', body: fd });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || err.error || `Save failed (${res.status})`);
+      }
+      const updated = await res.json();
+
+      // Reload fresh bytes so subsequent saves never double-burn annotations
+      const pdfjsLib = await import('pdfjs-dist');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+      const freshDoc = await pdfjsLib.getDocument({ data: compiled.slice(0) }).promise;
+
+      setPdfBytes(compiled);
+      setPdfDoc(freshDoc);
+      setTotalPages(freshDoc.numPages);
+      setPages(
+        Array.from({ length: freshDoc.numPages }, (_, i) => ({
+          uid: `saved_${i}_${Date.now().toString(36)}`,
+          kind: 'source',
+          sourceIndex: i,
+          rotation: 0,
+        })),
+      );
+      setAnnotations([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedId(null);
+      setWatermarkConfig({ text: '' });
+      setIsDirty(false);
+      setJustSaved(true);
+      setTimeout(() => setJustSaved(false), 2500);
+
+      setCurrentDocument({ ...currentDocument, ...updated, fileData: compiled.slice().buffer });
+      setDocumentsList(documentsList.map((d) => (d.id === currentDocument.id ? { ...d, ...updated } : d)));
+      toast.success('Saved to workspace!', 'Any QR codes linked to this PDF now serve the updated version.');
+    } catch (err: any) {
+      toast.error('Save failed', err?.message || 'Could not save edited PDF.');
+    } finally {
+      setIsSaving(false);
+    }
+  }, [currentDocument, pdfBytes, buildPdfBytes, documentsList, setCurrentDocument, setDocumentsList, setTotalPages, setWatermarkConfig]);
+
+  // Download compiled PDF
+  const handleDownloadPdf = async () => {
+    if (!currentDocument || !pdfBytes) return;
+    setIsExporting(true);
+    try {
+      const compiled = await buildPdfBytes();
+      const baseName = (currentDocument.title || 'document').replace(/\.pdf$/i, '');
+      const edited = isDirty || annotations.length > 0 || Boolean(watermarkConfig.text?.trim());
+      triggerBlobDownload(
+        new Blob([new Uint8Array(compiled)], { type: 'application/pdf' }),
+        `${baseName}${edited ? '_edited' : ''}.pdf`,
+      );
+      toast.success('PDF downloaded!', edited ? 'All edits, pages, and stamps were embedded.' : 'Downloaded PDF copy.');
+    } catch (err: any) {
+      toast.error('Export failed', err?.message || 'Could not export PDF.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // Zoom helpers
+  const handleFitWidth = () => {
+    const avail = (scrollContainerRef.current?.clientWidth || 900) - 80;
+    setZoomScale(Math.max(0.5, Math.min(2.2, avail / Math.max(300, basePageWidth))));
+  };
+
+  const handleFitPage = () => {
+    const availH = (scrollContainerRef.current?.clientHeight || 720) - 64;
+    setZoomScale(Math.max(0.45, Math.min(2.0, availH / 842)));
+  };
+
+  // Search
+  const runSearch = (term: string) => {
+    setSearchTerm(term);
+    if (!term.trim()) {
+      setSearchHitUids([]);
+      return;
+    }
+    const q = term.toLowerCase();
+    const hits: string[] = [];
+    pages.forEach((p) => {
+      if (p.kind === 'source') {
+        const txt = pageTextsRef.current[p.sourceIndex] || '';
+        if (txt.toLowerCase().includes(q)) hits.push(p.uid);
+      }
+    });
+    setSearchHitUids(hits);
+    setSearchIdx(0);
+    if (hits.length > 0) {
+      const targetIndex = pages.findIndex((p) => p.uid === hits[0]);
+      if (targetIndex !== -1) scrollToPage(targetIndex);
+    } else {
+      toast.info('No matches found', `"${term}" wasn't found in the PDF text layer.`);
+    }
+  };
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItemId) {
-        e.preventDefault();
-        removeCanvasItem(selectedItemId);
+        handleSaveToWorkspace();
+        return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setShowSearch(true);
+        return;
+      }
+      if (typing) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+        e.preventDefault();
+        deleteAnnotation(selectedId);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setActiveTool('select');
+        setSelectedId(null);
+        setShowShapesMenu(false);
+        setShowStampsMenu(false);
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'v') setActiveTool('select');
+        else if (k === 't') setActiveTool('text');
+        else if (k === 'h') setActiveTool('highlight');
+        else if (k === 'w') setActiveTool('whiteout');
+        else if (k === 'p') setActiveTool('draw');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedItemId, undo, redo, removeCanvasItem]);
+  }, [selectedId, handleUndo, handleRedo, deleteAnnotation, handleSaveToWorkspace]);
 
-  // Search handler
-  const runSearch = useCallback((term: string) => {
-    setSearchTerm(term);
-    if (!term.trim()) {
-      setSearchHits([]);
-      return;
-    }
-    const q = term.toLowerCase();
-    const hits: number[] = [];
-    pageTextsRef.current.forEach((txt, idx) => {
-      if (txt.toLowerCase().includes(q)) hits.push(idx);
-    });
-    setSearchHits(hits);
-    setSearchHitIdx(0);
-    if (hits.length > 0) {
-      setCurrentPage(hits[0]);
-    } else {
-      toast.info('No matches found', `"${term}" does not appear in this PDF's text layer.`);
-    }
-  }, [setCurrentPage]);
-
-  const jumpSearch = (dir: 1 | -1) => {
-    if (searchHits.length === 0) return;
-    const next = (searchHitIdx + dir + searchHits.length) % searchHits.length;
-    setSearchHitIdx(next);
-    setCurrentPage(searchHits[next]);
+  // Image upload helper
+  const handleImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      setPendingImageUrl(ev.target?.result as string);
+      setActiveTool('image');
+      toast.info('Image ready', 'Click anywhere on a page to place the image.');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   // Re-upload helper when file missing on server
@@ -330,505 +631,344 @@ export default function PdfViewerEditor() {
       const res = await authFetch('/documents/upload', { method: 'POST', body: fd });
       if (!res.ok) throw new Error('Upload failed');
       setCurrentDocument({ ...currentDocument, fileData: ab, fileExists: true });
-      toast.success('PDF restored', `${file.name} is ready to view and edit.`);
+      toast.success('PDF restored', `${file.name} is ready to edit.`);
     } catch (err: any) {
       toast.error('Upload failed', err?.message);
     }
   };
 
-  const getNormCoords = (e: React.MouseEvent) => {
-    const rect = overlayRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0 };
-    return {
-      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-    };
-  };
-
-  const handleOverlayMouseDown = (e: React.MouseEvent) => {
-    if (!overlayRef.current) return;
-    const { x, y } = getNormCoords(e);
-
-    if (activeTool === 'select') {
-      if (e.target === overlayRef.current) setSelectedItemId(null);
-      return;
-    }
-
-    if (activeTool === 'draw') {
-      drawingRef.current = { active: true, points: [{ x, y }] };
-      setLiveStroke([{ x, y }]);
-      return;
-    }
-
-    if (activeTool === 'highlight') {
-      setHighlightDraft({ startX: x, startY: y, curX: x, curY: y });
-      return;
-    }
-
-    if (activeTool === 'text') {
-      const newItem: CanvasItem = {
-        id: `txt_${Date.now()}`,
-        type: 'text',
-        page: currentPage,
-        x,
-        y,
-        text: 'Double-click to edit',
-        color: brushColor,
-        fontSize,
-      };
-      addCanvasItem(newItem);
-      setSelectedItemId(newItem.id);
-      setActiveTool('select');
-      return;
-    }
-
-    if (activeTool === 'signature') {
-      const sigUrl = pendingSignatureUrl || savedSignatures[savedSignatures.length - 1]?.dataUrl;
-      if (!sigUrl) {
-        setShowSignaturePad(true);
-        return;
-      }
-      const newItem: CanvasItem = {
-        id: `sig_${Date.now()}`,
-        type: 'signature',
-        page: currentPage,
-        x: Math.min(0.75, Math.max(0.02, x - 0.11)),
-        y: Math.min(0.88, Math.max(0.02, y - 0.04)),
-        width: 0.22,
-        height: 0.08,
-        sigDataUrl: sigUrl,
-      };
-      addCanvasItem(newItem);
-      setSelectedItemId(newItem.id);
-      setPendingSignatureUrl(null);
-      setActiveTool('select');
-      toast.success('Signature placed', 'Drag to reposition or press Delete to remove.');
-      return;
-    }
-
-    if (activeTool === 'qr') {
-      if (!qrConfig.qrCodeDataUrl) {
-        toast.info('Generate a QR first', 'Open the QR tab on the left to publish this PDF to a live QR code.');
-        return;
-      }
-      const newItem: CanvasItem = {
-        id: `qr_${Date.now()}`,
-        type: 'qr',
-        page: currentPage,
-        x: Math.min(0.82, Math.max(0.02, x - 0.08)),
-        y: Math.min(0.82, Math.max(0.02, y - 0.08)),
-        width: 0.16,
-        height: 0.16,
-        qrDataUrl: qrConfig.qrCodeDataUrl,
-      };
-      addCanvasItem(newItem);
-      setSelectedItemId(newItem.id);
-      setActiveTool('select');
-      toast.success('QR stamp added', 'Export PDF to embed it permanently into the document.');
-    }
-  };
-
-  const handleOverlayMouseMove = (e: React.MouseEvent) => {
-    const { x, y } = getNormCoords(e);
-
-    if (dragRef.current) {
-      updateCanvasItem(dragRef.current.id, {
-        x: Math.max(0, Math.min(0.95, x - dragRef.current.offsetX)),
-        y: Math.max(0, Math.min(0.95, y - dragRef.current.offsetY)),
-      });
-      return;
-    }
-
-    if (drawingRef.current.active) {
-      drawingRef.current.points.push({ x, y });
-      setLiveStroke([...drawingRef.current.points]);
-      return;
-    }
-
-    if (highlightDraft) {
-      setHighlightDraft((prev) => (prev ? { ...prev, curX: x, curY: y } : null));
-    }
-  };
-
-  const handleOverlayMouseUp = () => {
-    if (dragRef.current) {
-      dragRef.current = null;
-      return;
-    }
-
-    if (drawingRef.current.active) {
-      drawingRef.current.active = false;
-      const pts = drawingRef.current.points;
-      if (pts.length > 1) {
-        addCanvasItem({
-          id: `draw_${Date.now()}`,
-          type: 'draw',
-          page: currentPage,
-          x: pts[0].x,
-          y: pts[0].y,
-          points: pts,
-          color: brushColor,
-          strokeWidth: brushWidth,
-        });
-      }
-      setLiveStroke([]);
-      return;
-    }
-
-    if (highlightDraft) {
-      const x = Math.min(highlightDraft.startX, highlightDraft.curX);
-      const y = Math.min(highlightDraft.startY, highlightDraft.curY);
-      const width = Math.abs(highlightDraft.curX - highlightDraft.startX);
-      const height = Math.abs(highlightDraft.curY - highlightDraft.startY);
-      if (width > 0.01 && height > 0.008) {
-        addCanvasItem({
-          id: `hl_${Date.now()}`,
-          type: 'highlight',
-          page: currentPage,
-          x,
-          y,
-          width,
-          height,
-          color: brushColor === '#6366f1' ? '#facc15' : brushColor,
-          opacity: 0.35,
-        });
-      }
-      setHighlightDraft(null);
-    }
-  };
-
-  // Burn all annotations & watermark into a real downloadable PDF
-  const handleExportPdf = async () => {
-    if (!pdfBytes || !currentDocument) return;
-    setIsExporting(true);
-    try {
-      const outDoc = await PDFDocument.load(pdfBytes.slice(0), { ignoreEncryption: true });
-      const font = await outDoc.embedFont(StandardFonts.HelveticaBold);
-      const pages = outDoc.getPages();
-
-      // Apply watermark across all pages if configured
-      if (watermarkConfig.text?.trim()) {
-        const [wr, wg, wb] = hexToRgbNorm(watermarkConfig.color);
-        const wmText = watermarkConfig.text.trim();
-        const wmSize = Math.max(12, watermarkConfig.fontSize * (watermarkConfig.scale / 100));
-        const textW = font.widthOfTextAtSize(wmText, wmSize);
-        for (const page of pages) {
-          const { width, height } = page.getSize();
-          const rad = (-watermarkConfig.rotation * Math.PI) / 180;
-          page.drawText(wmText, {
-            x: width / 2 - (textW / 2) * Math.cos(rad),
-            y: height / 2 - (textW / 2) * Math.sin(rad) - wmSize / 3,
-            size: wmSize,
-            font,
-            color: rgb(wr, wg, wb),
-            opacity: Math.max(0.05, Math.min(1, watermarkConfig.opacity)),
-            rotate: degrees(-watermarkConfig.rotation),
-          });
-        }
-      }
-
-      // Apply canvas items per page
-      for (const item of canvasItems) {
-        const page = pages[item.page];
-        if (!page) continue;
-        const { width: pw, height: ph } = page.getSize();
-
-        if (item.type === 'highlight') {
-          const [r, g, b] = hexToRgbNorm(item.color || '#facc15');
-          const rw = (item.width || 0.2) * pw;
-          const rh = (item.height || 0.04) * ph;
-          page.drawRectangle({
-            x: item.x * pw,
-            y: ph - (item.y * ph + rh),
-            width: rw,
-            height: rh,
-            color: rgb(r, g, b),
-            opacity: item.opacity ?? 0.35,
-          });
-        } else if (item.type === 'text' && item.text) {
-          const [r, g, b] = hexToRgbNorm(item.color || '#0f172a');
-          const fs = item.fontSize || 16;
-          page.drawText(item.text, {
-            x: item.x * pw,
-            y: ph - item.y * ph - fs,
-            size: fs,
-            font,
-            color: rgb(r, g, b),
-          });
-        } else if (item.type === 'draw' && item.points && item.points.length > 1) {
-          const [r, g, b] = hexToRgbNorm(item.color || '#6366f1');
-          for (let i = 1; i < item.points.length; i++) {
-            const p0 = item.points[i - 1];
-            const p1 = item.points[i];
-            page.drawLine({
-              start: { x: p0.x * pw, y: ph - p0.y * ph },
-              end: { x: p1.x * pw, y: ph - p1.y * ph },
-              thickness: item.strokeWidth || 2.5,
-              color: rgb(r, g, b),
-            });
-          }
-        } else if ((item.type === 'signature' || item.type === 'qr') && (item.sigDataUrl || item.qrDataUrl)) {
-          const dataUrl = item.sigDataUrl || item.qrDataUrl!;
-          const pngBytes = await fetch(dataUrl).then((r) => r.arrayBuffer());
-          const img = await outDoc.embedPng(pngBytes);
-          const iw = (item.width || 0.2) * pw;
-          const ih = item.type === 'qr' ? iw : (item.height || 0.08) * ph;
-          page.drawImage(img, {
-            x: item.x * pw,
-            y: ph - (item.y * ph + ih),
-            width: iw,
-            height: ih,
-          });
-        }
-      }
-
-      const saved = await outDoc.save();
-      const baseName = (currentDocument.title || 'document').replace(/\.pdf$/i, '');
-      const hasEdits = canvasItems.length > 0 || Boolean(watermarkConfig.text?.trim());
-      triggerBlobDownload(
-        new Blob([new Uint8Array(saved)], { type: 'application/pdf' }),
-        `${baseName}${hasEdits ? '_edited' : ''}.pdf`,
-      );
-      toast.success('PDF exported', hasEdits ? 'All annotations and stamps were embedded.' : 'Downloaded clean PDF copy.');
-    } catch (err: any) {
-      console.error('Export failed:', err);
-      toast.error('Export failed', err?.message || 'Could not generate edited PDF.');
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const pageItems = canvasItems.filter((it) => it.page === currentPage);
-
-  const tools: { id: ToolType; label: string; icon: React.ReactNode }[] = [
-    { id: 'select', label: 'Select', icon: <MousePointer2 size={15} /> },
-    { id: 'text', label: 'Text', icon: <Type size={15} /> },
-    { id: 'highlight', label: 'Highlight', icon: <Highlighter size={15} /> },
-    { id: 'draw', label: 'Draw', icon: <PenLine size={15} /> },
-    { id: 'signature', label: 'Sign', icon: <PenTool size={15} /> },
-    { id: 'qr', label: 'Stamp QR', icon: <QrCode size={15} /> },
-  ];
-
-  const colorPresets = ['#6366f1', '#ef4444', '#facc15', '#10b981', '#0f172a', '#ffffff'];
+  const selectedAnn = annotations.find((a) => a.id === selectedId) || null;
+  const isShapeTool = activeTool === 'rect' || activeTool === 'ellipse' || activeTool === 'line' || activeTool === 'arrow';
 
   if (!currentDocument) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-background text-muted-foreground">
-        Select a document to begin editing.
+      <div className="flex-1 flex items-center justify-center bg-[#eef1f5] text-slate-500 text-sm">
+        Select a document to start editing.
       </div>
     );
   }
 
   return (
-    <div className="flex-1 flex flex-col h-full min-w-0 bg-slate-100 dark:bg-[#07090e] overflow-hidden">
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border bg-white/90 dark:bg-[#0c101a]/95 backdrop-blur-xl z-20">
-        {/* Left: Thumbnails + Annotation Tools */}
-        <div className="flex items-center gap-1.5 flex-wrap">
+    <div className="flex-1 flex flex-col h-full min-w-0 bg-[#eef1f5] text-slate-900 overflow-hidden">
+      {/* HIDDEN IMAGE INPUT */}
+      <input ref={imageInputRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={handleImageFile} />
+
+      {/* 1. TOP DOCUMENT HEADER BAR */}
+      <div className="h-14 shrink-0 px-4 bg-white border-b border-slate-200 flex items-center justify-between gap-3 z-30">
+        {/* Left: Rail toggle + title + status */}
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button
-            onClick={() => setShowThumbnails((s) => !s)}
-            className={`p-1.5 rounded-lg border transition-colors ${
-              showThumbnails
-                ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-500 dark:text-indigo-300'
-                : 'border-transparent text-muted-foreground hover:bg-secondary'
-            }`}
-            title="Toggle page thumbnails"
+            onClick={() => setShowLeftRail((s) => !s)}
+            className={`p-2 rounded-lg transition-colors ${showLeftRail ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-100'}`}
+            title="Toggle pages panel"
           >
             <PanelLeft size={16} />
           </button>
-
-          <div className="h-5 w-px bg-border mx-1" />
-
-          <div className="flex items-center bg-secondary/60 dark:bg-white/5 p-0.5 rounded-lg border border-border gap-0.5">
-            {tools.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => {
-                  if (t.id === 'signature' && savedSignatures.length === 0) {
-                    setShowSignaturePad(true);
-                  }
-                  setActiveTool(t.id);
-                }}
-                className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-all ${
-                  activeTool === t.id
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5'
-                }`}
-                title={t.label}
-              >
-                {t.icon}
-                <span className="hidden xl:inline">{t.label}</span>
-              </button>
-            ))}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-bold text-slate-900 truncate max-w-[240px] lg:max-w-[360px]" title={currentDocument.title}>
+                {currentDocument.title}
+              </h2>
+              {isDirty && (
+                <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Unsaved
+                </span>
+              )}
+              {justSaved && !isDirty && (
+                <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                  <Check size={10} /> Saved
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-500 flex items-center gap-2">
+              <span>{pages.length} page{pages.length === 1 ? '' : 's'}</span>
+              {annotations.length > 0 && <span>• {annotations.length} edit{annotations.length === 1 ? '' : 's'}</span>}
+              {watermarkConfig.text && <span>• Watermark: {watermarkConfig.text}</span>}
+            </div>
           </div>
-
-          {/* Color Dots */}
-          <div className="hidden sm:flex items-center gap-1 ml-1">
-            {colorPresets.map((c) => (
-              <button
-                key={c}
-                onClick={() => setBrushColor(c)}
-                className={`w-4 h-4 rounded-full border transition-transform ${
-                  brushColor === c ? 'scale-125 ring-2 ring-indigo-500 ring-offset-1 ring-offset-background' : 'border-border'
-                }`}
-                style={{ backgroundColor: c }}
-                title={`Color ${c}`}
-              />
-            ))}
-          </div>
-
-          {activeTool === 'text' && (
-            <select
-              value={fontSize}
-              onChange={(e) => setFontSize(Number(e.target.value))}
-              className="text-xs px-1.5 py-1 rounded-md border border-border bg-card text-foreground"
-            >
-              {[12, 14, 16, 20, 24, 32, 40].map((s) => (
-                <option key={s} value={s}>{s}px</option>
-              ))}
-            </select>
-          )}
-
-          {activeTool === 'draw' && (
-            <select
-              value={brushWidth}
-              onChange={(e) => setBrushWidth(Number(e.target.value))}
-              className="text-xs px-1.5 py-1 rounded-md border border-border bg-card text-foreground"
-            >
-              {[2, 3, 5, 8, 12].map((s) => (
-                <option key={s} value={s}>{s}px</option>
-              ))}
-            </select>
-          )}
-
-          <div className="h-5 w-px bg-border mx-1 hidden md:block" />
-
-          <button
-            onClick={undo}
-            disabled={undoStack.length === 0}
-            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary disabled:opacity-30"
-            title="Undo (Ctrl+Z)"
-          >
-            <Undo2 size={15} />
-          </button>
-          <button
-            onClick={redo}
-            disabled={redoStack.length === 0}
-            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary disabled:opacity-30"
-            title="Redo (Ctrl+Shift+Z)"
-          >
-            <Redo2 size={15} />
-          </button>
-
-          {selectedItemId && (
-            <button
-              onClick={() => removeCanvasItem(selectedItemId)}
-              className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10"
-              title="Delete selected item"
-            >
-              <Trash2 size={15} />
-            </button>
-          )}
         </div>
 
-        {/* Center: Page Controls + Zoom */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1 bg-secondary/60 dark:bg-white/5 px-1.5 py-0.5 rounded-lg border border-border text-xs">
-            <button
-              onClick={() => setCurrentPage(Math.max(0, currentPage - 1))}
-              disabled={currentPage <= 0}
-              className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30"
-            >
+        {/* Center: Page jumper + Zoom + Search */}
+        <div className="hidden md:flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5 bg-slate-100 border border-slate-200 rounded-lg px-1 py-0.5 text-xs">
+            <button onClick={() => scrollToPage(currentPage - 1)} disabled={currentPage <= 0} className="p-1 rounded hover:bg-white disabled:opacity-30">
               <ChevronLeft size={14} />
             </button>
             <input
               type="number"
               min={1}
-              max={totalPages}
+              max={pages.length || 1}
               value={currentPage + 1}
               onChange={(e) => {
-                const p = parseInt(e.target.value, 10);
-                if (p >= 1 && p <= totalPages) setCurrentPage(p - 1);
+                const v = parseInt(e.target.value, 10);
+                if (v >= 1 && v <= pages.length) scrollToPage(v - 1);
               }}
-              className="w-10 text-center bg-transparent font-semibold focus:outline-none"
+              className="w-9 text-center font-semibold bg-transparent focus:outline-none text-slate-800"
             />
-            <span className="text-muted-foreground pr-1">/ {totalPages}</span>
-            <button
-              onClick={() => setCurrentPage(Math.min(totalPages - 1, currentPage + 1))}
-              disabled={currentPage >= totalPages - 1}
-              className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30"
-            >
+            <span className="text-slate-500 pr-1">/ {pages.length || 1}</span>
+            <button onClick={() => scrollToPage(currentPage + 1)} disabled={currentPage >= pages.length - 1} className="p-1 rounded hover:bg-white disabled:opacity-30">
               <ChevronRight size={14} />
             </button>
           </div>
 
-          <div className="flex items-center gap-0.5 bg-secondary/60 dark:bg-white/5 px-1 py-0.5 rounded-lg border border-border text-xs">
-            <button
-              onClick={() => setZoomLevel(zoomLevel - 15)}
-              className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
-              title="Zoom out"
-            >
+          <div className="flex items-center gap-0.5 bg-slate-100 border border-slate-200 rounded-lg px-1 py-0.5 text-xs">
+            <button onClick={() => setZoomScale((z) => Math.max(0.45, z - 0.15))} className="p-1 rounded hover:bg-white" title="Zoom out">
               <ZoomOut size={14} />
             </button>
-            <span className="w-11 text-center font-mono font-semibold">{zoomLevel}%</span>
-            <button
-              onClick={() => setZoomLevel(zoomLevel + 15)}
-              className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
-              title="Zoom in"
+            <select
+              value={Math.round(zoomScale * 100)}
+              onChange={(e) => setZoomScale(Number(e.target.value) / 100)}
+              className="bg-transparent font-semibold text-slate-700 px-1 focus:outline-none cursor-pointer"
             >
+              {[50, 75, 100, 115, 125, 150, 175, 200].map((pct) => (
+                <option key={pct} value={pct}>{pct}%</option>
+              ))}
+              {![50, 75, 100, 115, 125, 150, 175, 200].includes(Math.round(zoomScale * 100)) && (
+                <option value={Math.round(zoomScale * 100)}>{Math.round(zoomScale * 100)}%</option>
+              )}
+            </select>
+            <button onClick={() => setZoomScale((z) => Math.min(2.2, z + 0.15))} className="p-1 rounded hover:bg-white" title="Zoom in">
               <ZoomIn size={14} />
             </button>
           </div>
 
+          <button onClick={handleFitWidth} className="px-2 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-600" title="Fit width">
+            Fit W
+          </button>
+          <button onClick={handleFitPage} className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600" title="Fit page">
+            <Maximize2 size={13} />
+          </button>
           <button
-            onClick={() => setRotation((r) => (r + 90) % 360)}
-            className="p-1.5 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-secondary"
-            title="Rotate view 90°"
+            onClick={() => setShowSearch((s) => !s)}
+            className={`p-1.5 rounded-lg border transition-colors ${showSearch ? 'bg-indigo-50 border-indigo-300 text-indigo-600' : 'border-slate-200 text-slate-600 hover:bg-slate-100'}`}
+            title="Search text (Ctrl+F)"
           >
-            <RotateCw size={15} />
+            <Search size={14} />
           </button>
         </div>
 
-        {/* Right: Search, Watermark, Export */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setShowSearch((s) => !s)}
-            className={`p-1.5 rounded-lg border transition-colors ${
-              showSearch
-                ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-400'
-                : 'border-border text-muted-foreground hover:text-foreground hover:bg-secondary'
-            }`}
-            title="Search text (Ctrl+F)"
-          >
-            <Search size={15} />
+        {/* Right: Undo/Redo + Save + Download + Inspector toggle */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button onClick={handleUndo} disabled={undoStack.length === 0} className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30" title="Undo (Ctrl+Z)">
+            <Undo2 size={15} />
           </button>
-          <button
-            onClick={() => setWatermarkConfig({ showModal: true })}
-            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
-              watermarkConfig.text
-                ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-500 dark:text-indigo-300'
-                : 'border-border text-muted-foreground hover:text-foreground hover:bg-secondary'
-            }`}
-            title="Add watermark"
-          >
-            <Droplets size={14} />
-            <span className="hidden lg:inline">Watermark</span>
+          <button onClick={handleRedo} disabled={redoStack.length === 0} className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30" title="Redo (Ctrl+Shift+Z)">
+            <Redo2 size={15} />
           </button>
+
           <button
-            onClick={handleExportPdf}
+            onClick={handleSaveToWorkspace}
+            disabled={!pdfBytes || isSaving}
+            className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 text-xs font-bold flex items-center gap-1.5 transition-colors"
+            title="Save edited PDF back to workspace & update QR links (Ctrl+S)"
+          >
+            {isSaving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+            <span className="hidden sm:inline">Save</span>
+          </button>
+
+          <button
+            onClick={handleDownloadPdf}
             disabled={!pdfBytes || isExporting}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
+            className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors"
           >
-            {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-            <span>Export PDF</span>
+            {isExporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+            <span className="hidden sm:inline">Download PDF</span>
+          </button>
+
+          <button
+            onClick={() => setShowRightRail((s) => !s)}
+            className={`p-2 rounded-lg transition-colors ${showRightRail ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-100'}`}
+            title="Toggle properties inspector"
+          >
+            <PanelRight size={16} />
           </button>
         </div>
       </div>
 
-      {/* Inline Search Bar */}
+      {/* 2. SECONDARY TOOL RIBBON */}
+      <div className="h-12 shrink-0 px-4 bg-[#fafbfc] border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto z-20">
+        {([
+          { id: 'select' as EditorTool, label: 'Select', icon: <MousePointer2 size={14} />, keyHint: 'V' },
+          { id: 'text' as EditorTool, label: 'Text', icon: <Type size={14} />, keyHint: 'T' },
+        ]).map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setActiveTool(t.id)}
+            title={`${t.label} (${t.keyHint})`}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-all ${
+              activeTool === t.id ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'
+            }`}
+          >
+            {t.icon} {t.label}
+          </button>
+        ))}
+
+        <div className="h-5 w-px bg-slate-200 mx-1 shrink-0" />
+
+        {([
+          { id: 'highlight' as EditorTool, label: 'Highlight', icon: <Highlighter size={14} />, keyHint: 'H' },
+          { id: 'whiteout' as EditorTool, label: 'Whiteout', icon: <Eraser size={14} />, keyHint: 'W' },
+          { id: 'draw' as EditorTool, label: 'Draw', icon: <PenLine size={14} />, keyHint: 'P' },
+        ]).map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setActiveTool(t.id)}
+            title={`${t.label} (${t.keyHint})`}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-all ${
+              activeTool === t.id ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'
+            }`}
+          >
+            {t.icon} {t.label}
+          </button>
+        ))}
+
+        {/* Shapes dropdown */}
+        <div className="relative shrink-0">
+          <button
+            onClick={() => {
+              setShowShapesMenu((s) => !s);
+              setShowStampsMenu(false);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+              isShapeTool ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'
+            }`}
+          >
+            <Square size={14} /> Shapes <ChevronDown size={12} />
+          </button>
+          {showShapesMenu && (
+            <div className="absolute left-0 top-10 w-40 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 z-50">
+              {[
+                { id: 'rect' as EditorTool, label: 'Rectangle', icon: <Square size={14} /> },
+                { id: 'ellipse' as EditorTool, label: 'Circle / Oval', icon: <Circle size={14} /> },
+                { id: 'line' as EditorTool, label: 'Line', icon: <Minus size={14} /> },
+                { id: 'arrow' as EditorTool, label: 'Arrow', icon: <ArrowUpRight size={14} /> },
+              ].map((sh) => (
+                <button
+                  key={sh.id}
+                  onClick={() => {
+                    setActiveTool(sh.id);
+                    setShowShapesMenu(false);
+                  }}
+                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 ${
+                    activeTool === sh.id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {sh.icon} {sh.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Stamps dropdown */}
+        <div className="relative shrink-0">
+          <button
+            onClick={() => {
+              setShowStampsMenu((s) => !s);
+              setShowShapesMenu(false);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+              activeTool === 'stamp' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'
+            }`}
+          >
+            <Stamp size={14} /> Stamp <ChevronDown size={12} />
+          </button>
+          {showStampsMenu && (
+            <div className="absolute left-0 top-10 w-44 bg-white border border-slate-200 rounded-xl shadow-xl p-2 z-50 space-y-1">
+              {STAMP_PRESETS.map((st) => (
+                <button
+                  key={st.label}
+                  onClick={() => {
+                    setActiveStamp(st);
+                    setActiveTool('stamp');
+                    setShowStampsMenu(false);
+                    toast.info(`${st.label} stamp ready`, 'Click on any page to stamp it.');
+                  }}
+                  className="w-full py-1.5 px-2 rounded-lg border text-[10px] font-black tracking-wider hover:opacity-85 transition-opacity"
+                  style={{ borderColor: st.color, color: st.color, backgroundColor: `${st.color}12` }}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="h-5 w-px bg-slate-200 mx-1 shrink-0" />
+
+        <button
+          onClick={() => imageInputRef.current?.click()}
+          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-all ${
+            activeTool === 'image' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'
+          }`}
+        >
+          <ImageIcon size={14} /> Image
+        </button>
+
+        <button
+          onClick={() => {
+            if (savedSignatures.length === 0 || !pendingSignatureUrl) {
+              setShowSignaturePad(true);
+            } else {
+              setActiveTool('signature');
+            }
+          }}
+          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-all ${
+            activeTool === 'signature' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'
+          }`}
+        >
+          <PenTool size={14} /> Sign
+        </button>
+
+        <button
+          onClick={() => {
+            if (!qrConfig.qrCodeDataUrl) {
+              setActiveTab('qr');
+              toast.info('Generate a QR first', 'Click "Generate Live QR" in the QR panel, then stamp it here.');
+              return;
+            }
+            setActiveTool('qr');
+            toast.info('QR stamp ready', 'Click anywhere on a page to place your QR code.');
+          }}
+          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-all ${
+            activeTool === 'qr' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'
+          }`}
+        >
+          <QrCode size={14} /> QR Stamp
+        </button>
+
+        <button
+          onClick={() => setWatermarkConfig({ showModal: true })}
+          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-all ${
+            watermarkConfig.text ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200' : 'text-slate-700 hover:bg-slate-200/70'
+          }`}
+        >
+          <Droplets size={14} /> Watermark
+        </button>
+
+        {/* Active color swatches */}
+        <div className="ml-auto flex items-center gap-1 pl-3 shrink-0">
+          {EDITOR_COLOR_PRESETS.slice(0, 6).map((c) => (
+            <button
+              key={c}
+              onClick={() => {
+                setActiveColor(c);
+                if (selectedId) updateAnnotation(selectedId, { color: c }, true);
+              }}
+              className={`w-4 h-4 rounded-full border transition-transform ${
+                activeColor === c ? 'scale-125 ring-2 ring-indigo-500 ring-offset-1 border-white' : 'border-slate-300'
+              }`}
+              style={{ backgroundColor: c }}
+              title={`Color ${c}`}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* INLINE SEARCH BAR */}
       {showSearch && (
-        <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-white dark:bg-[#0e1320] text-xs">
-          <Search size={14} className="text-muted-foreground" />
+        <div className="px-4 py-2 bg-white border-b border-slate-200 flex items-center gap-2 text-xs z-20">
+          <Search size={14} className="text-slate-400" />
           <input
             type="text"
             value={searchTerm}
@@ -837,291 +977,528 @@ export default function PdfViewerEditor() {
               if (e.key === 'Enter') runSearch(searchTerm);
               if (e.key === 'Escape') setShowSearch(false);
             }}
-            placeholder="Find text across pages and press Enter..."
-            className="flex-1 bg-transparent focus:outline-none text-foreground"
+            placeholder="Find text across all pages and press Enter..."
+            className="flex-1 bg-transparent focus:outline-none text-slate-900"
             autoFocus
           />
-          {searchHits.length > 0 && (
-            <div className="flex items-center gap-1.5 text-muted-foreground">
-              <span>
-                {searchHitIdx + 1} of {searchHits.length} page{searchHits.length === 1 ? '' : 's'}
-              </span>
-              <button onClick={() => jumpSearch(-1)} className="px-1.5 py-0.5 rounded bg-secondary hover:bg-border">Prev</button>
-              <button onClick={() => jumpSearch(1)} className="px-1.5 py-0.5 rounded bg-secondary hover:bg-border">Next</button>
+          {searchHitUids.length > 0 && (
+            <div className="flex items-center gap-1 text-slate-500">
+              <span>{searchIdx + 1} / {searchHitUids.length}</span>
+              <button
+                onClick={() => {
+                  const next = (searchIdx - 1 + searchHitUids.length) % searchHitUids.length;
+                  setSearchIdx(next);
+                  scrollToPage(pages.findIndex((p) => p.uid === searchHitUids[next]));
+                }}
+                className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200"
+              >
+                Prev
+              </button>
+              <button
+                onClick={() => {
+                  const next = (searchIdx + 1) % searchHitUids.length;
+                  setSearchIdx(next);
+                  scrollToPage(pages.findIndex((p) => p.uid === searchHitUids[next]));
+                }}
+                className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200"
+              >
+                Next
+              </button>
             </div>
           )}
-          <button
-            onClick={() => runSearch(searchTerm)}
-            className="px-2.5 py-1 rounded-md bg-indigo-600 text-white font-semibold"
-          >
+          <button onClick={() => runSearch(searchTerm)} className="px-2.5 py-1 rounded-md bg-indigo-600 text-white font-semibold">
             Find
           </button>
-          <button onClick={() => setShowSearch(false)} className="p-1 text-muted-foreground hover:text-foreground">
+          <button onClick={() => setShowSearch(false)} className="p-1 text-slate-400 hover:text-slate-700">
             <X size={14} />
           </button>
         </div>
       )}
 
-      {/* Body: Thumbnails Rail + Main Canvas Viewport */}
-      <div className="flex-1 flex overflow-hidden min-h-0">
-        {showThumbnails && pdfDoc && (
-          <div className="w-36 hidden md:flex flex-col gap-3 p-3 overflow-y-auto border-r border-border bg-white/60 dark:bg-[#0a0e17] shrink-0">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground px-1">
-              Pages ({totalPages})
+      {/* 3. THREE-COLUMN STUDIO BODY */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* LEFT RAIL: Thumbnails + Real Page Organizer */}
+        {showLeftRail && pdfDoc && (
+          <aside className="w-48 shrink-0 hidden md:flex flex-col bg-white border-r border-slate-200 overflow-hidden">
+            <div className="px-3 py-2.5 border-b border-slate-200 flex items-center justify-between text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              <span>Pages ({pages.length})</span>
+              <button
+                onClick={() => insertBlankPage(currentPage)}
+                className="text-indigo-600 hover:bg-indigo-50 px-1.5 py-0.5 rounded flex items-center gap-0.5 text-[10px] font-bold normal-case"
+                title="Insert blank page after current page"
+              >
+                <Plus size={11} /> Blank
+              </button>
             </div>
-            {Array.from({ length: Math.min(totalPages, 24) }).map((_, idx) => {
-              const active = idx === currentPage;
-              const isHit = searchHits.includes(idx);
-              return (
-                <button
-                  key={idx}
-                  onClick={() => setCurrentPage(idx)}
-                  className={`group flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all ${
-                    active
-                      ? 'border-indigo-500 bg-indigo-500/10 shadow-md'
-                      : isHit
-                        ? 'border-amber-400/70 bg-amber-500/5'
-                        : 'border-border hover:border-indigo-400/50 bg-card/50'
-                  }`}
-                >
-                  <div className="w-full aspect-[1/1.3] bg-white rounded-md overflow-hidden flex items-center justify-center shadow-sm">
-                    {thumbnails[idx] ? (
-                      <img src={thumbnails[idx]} alt={`Page ${idx + 1}`} className="w-full h-full object-contain" />
-                    ) : (
-                      <span className="text-[10px] text-slate-400">{idx + 1}</span>
-                    )}
+
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+              {pages.map((p, idx) => {
+                const isActive = idx === currentPage;
+                const isMatch = searchHitUids.includes(p.uid);
+                const count = annotations.filter((a) => a.pageUid === p.uid).length;
+                return (
+                  <div
+                    key={p.uid}
+                    onClick={() => scrollToPage(idx)}
+                    className={`group rounded-xl p-1.5 border cursor-pointer transition-all ${
+                      isActive
+                        ? 'border-indigo-500 bg-indigo-50/70 shadow-sm'
+                        : isMatch
+                          ? 'border-amber-400 bg-amber-50/50'
+                          : 'border-slate-200 hover:border-slate-300 bg-slate-50/60'
+                    }`}
+                  >
+                    <div className="relative aspect-[1/1.32] bg-white rounded-md overflow-hidden flex items-center justify-center border border-slate-200">
+                      {p.kind === 'blank' ? (
+                        <span className="text-[10px] text-slate-400 font-medium">Blank Page</span>
+                      ) : thumbnails[p.sourceIndex] ? (
+                        <img
+                          src={thumbnails[p.sourceIndex]}
+                          alt={`Page ${idx + 1}`}
+                          className="w-full h-full object-contain transition-transform"
+                          style={{ transform: `rotate(${p.rotation}deg)` }}
+                        />
+                      ) : (
+                        <span className="text-[10px] text-slate-400">{idx + 1}</span>
+                      )}
+                      {count > 0 && (
+                        <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[9px] font-bold shadow">
+                          {count}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between pt-1.5 px-0.5">
+                      <span className={`text-[10px] font-bold ${isActive ? 'text-indigo-700' : 'text-slate-500'}`}>
+                        {idx + 1}
+                      </span>
+                      <div
+                        className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button onClick={() => rotatePage(p.uid)} className="p-0.5 rounded hover:bg-slate-200 text-slate-600" title="Rotate 90°">
+                          <RotateCw size={11} />
+                        </button>
+                        <button onClick={() => movePage(idx, -1)} disabled={idx === 0} className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-25" title="Move up">
+                          <ArrowUp size={11} />
+                        </button>
+                        <button onClick={() => movePage(idx, 1)} disabled={idx === pages.length - 1} className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-25" title="Move down">
+                          <ArrowDown size={11} />
+                        </button>
+                        <button onClick={() => duplicatePage(idx)} className="p-0.5 rounded hover:bg-slate-200 text-slate-600" title="Duplicate page">
+                          <Copy size={11} />
+                        </button>
+                        <button onClick={() => deletePage(idx)} className="p-0.5 rounded hover:bg-rose-100 text-rose-500" title="Delete page">
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <span className={`text-[10px] font-semibold ${active ? 'text-indigo-500 dark:text-indigo-300' : 'text-muted-foreground'}`}>
-                    Page {idx + 1}
-                  </span>
-                </button>
-              );
-            })}
-            {totalPages > 24 && (
-              <div className="text-[10px] text-muted-foreground text-center px-1">
-                Use page box above to jump to pages 25–{totalPages}.
-              </div>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          </aside>
         )}
 
-        {/* Canvas Viewport */}
-        <div className="flex-1 overflow-auto flex flex-col items-center p-6 sm:p-10 relative">
+        {/* CENTER: CONTINUOUS VERTICAL SCROLL CANVAS */}
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-auto bg-[#eef1f5] px-4 sm:px-8 py-8 flex flex-col items-center gap-7 relative"
+        >
           {isLoading && (
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-muted-foreground">
-              <Loader2 size={32} className="animate-spin text-indigo-500" />
-              <p className="text-sm font-medium">Loading PDF document...</p>
+            <div className="my-auto flex flex-col items-center gap-3 text-slate-500">
+              <Loader2 size={32} className="animate-spin text-indigo-600" />
+              <p className="text-sm font-medium">Opening document...</p>
             </div>
           )}
 
           {loadError && !isLoading && (
-            <div className="m-auto max-w-md w-full rounded-2xl border border-amber-500/30 bg-white dark:bg-[#0f172a] p-8 text-center shadow-xl">
-              <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-amber-500/15 flex items-center justify-center text-amber-500">
+            <div className="my-auto max-w-md w-full rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-lg">
+              <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-amber-50 flex items-center justify-center text-amber-600">
                 <FileWarning size={28} />
               </div>
-              <h3 className="text-lg font-bold text-foreground mb-2">PDF Unavailable</h3>
-              <p className="text-sm text-muted-foreground leading-relaxed mb-6">{loadError}</p>
-              <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold cursor-pointer">
-                <Upload size={16} />
-                Re-upload PDF File
+              <h3 className="text-lg font-bold text-slate-900 mb-2">PDF Unavailable</h3>
+              <p className="text-sm text-slate-500 leading-relaxed mb-6">{loadError}</p>
+              <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold cursor-pointer">
+                <Upload size={16} /> Re-upload PDF File
                 <input type="file" accept=".pdf" className="hidden" onChange={handleReupload} />
               </label>
             </div>
           )}
 
-          {!isLoading && !loadError && pdfDoc && (
-            <div className="relative shadow-2xl rounded-md overflow-hidden bg-white select-none shrink-0 ring-1 ring-black/10 dark:ring-white/10">
-              <canvas ref={canvasRef} className="block" />
+          {!isLoading &&
+            !loadError &&
+            pdfDoc &&
+            pages.map((p, idx) => (
+              <EditorPageCanvas
+                key={p.uid}
+                pageDesc={p}
+                pageNumber={idx + 1}
+                pdfDoc={pdfDoc}
+                zoomScale={zoomScale}
+                activeTool={activeTool}
+                activeColor={activeColor}
+                activeStrokeWidth={activeStrokeWidth}
+                activeFontSize={activeFontSize}
+                activeStampLabel={activeStamp.label}
+                activeStampColor={activeStamp.color}
+                pendingImageUrl={pendingImageUrl}
+                pendingSignatureUrl={pendingSignatureUrl}
+                qrCodeDataUrl={qrConfig.qrCodeDataUrl}
+                annotations={annotations.filter((a) => a.pageUid === p.uid)}
+                selectedId={selectedId}
+                watermark={watermarkConfig}
+                isSearchMatch={searchHitUids.includes(p.uid)}
+                onSelect={setSelectedId}
+                onAddAnnotation={addAnnotation}
+                onUpdateAnnotation={updateAnnotation}
+                onDeleteAnnotation={deleteAnnotation}
+                onDuplicateAnnotation={duplicateAnnotation}
+                onToolConsumed={(kind) => {
+                  if (kind === 'image') setPendingImageUrl(null);
+                  if (kind === 'signature') setPendingSignatureUrl(null);
+                  setActiveTool('select');
+                }}
+                onRequestSignature={() => setShowSignaturePad(true)}
+                onRequestQr={() => {
+                  setActiveTab('qr');
+                  toast.info('Generate a QR first', 'Click "Generate Live QR" in the QR panel.');
+                }}
+                onMeasuredWidth={idx === 0 ? setBasePageWidth : undefined}
+                onRegisterRef={registerPageRef}
+              />
+            ))}
 
-              {/* Watermark Preview Overlay */}
-              {watermarkConfig.text && (
-                <div
-                  className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden"
-                  style={{ zIndex: 5 }}
-                >
-                  <span
-                    className="font-bold uppercase whitespace-nowrap"
-                    style={{
-                      color: watermarkConfig.color,
-                      opacity: watermarkConfig.opacity,
-                      fontSize: `${watermarkConfig.fontSize * (watermarkConfig.scale / 100) * (zoomLevel / 100)}px`,
-                      transform: `rotate(${watermarkConfig.rotation}deg)`,
-                      fontFamily: watermarkConfig.fontFamily,
-                    }}
-                  >
-                    {watermarkConfig.text}
-                  </span>
-                </div>
-              )}
-
-              {/* Interactive Annotation Layer */}
-              <div
-                ref={overlayRef}
-                onMouseDown={handleOverlayMouseDown}
-                onMouseMove={handleOverlayMouseMove}
-                onMouseUp={handleOverlayMouseUp}
-                onMouseLeave={handleOverlayMouseUp}
-                className={`absolute inset-0 z-10 ${
-                  activeTool === 'select'
-                    ? 'cursor-default'
-                    : activeTool === 'text'
-                      ? 'cursor-text'
-                      : 'cursor-crosshair'
-                }`}
-              >
-                {/* Freehand SVG strokes */}
-                <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox={`0 0 ${pageSize.w} ${pageSize.h}`}>
-                  {pageItems
-                    .filter((it) => it.type === 'draw' && it.points)
-                    .map((it) => {
-                      const d = it
-                        .points!.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * pageSize.w} ${p.y * pageSize.h}`)
-                        .join(' ');
-                      return (
-                        <path
-                          key={it.id}
-                          d={d}
-                          fill="none"
-                          stroke={it.color || '#6366f1'}
-                          strokeWidth={it.strokeWidth || 3}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className={activeTool === 'select' ? 'pointer-events-auto cursor-pointer' : ''}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedItemId(it.id);
-                          }}
-                        />
-                      );
-                    })}
-                  {liveStroke.length > 1 && (
-                    <path
-                      d={liveStroke
-                        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * pageSize.w} ${p.y * pageSize.h}`)
-                        .join(' ')}
-                      fill="none"
-                      stroke={brushColor}
-                      strokeWidth={brushWidth}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  )}
-                </svg>
-
-                {/* Highlight Draft */}
-                {highlightDraft && (
-                  <div
-                    className="absolute pointer-events-none rounded-sm"
-                    style={{
-                      left: `${Math.min(highlightDraft.startX, highlightDraft.curX) * 100}%`,
-                      top: `${Math.min(highlightDraft.startY, highlightDraft.curY) * 100}%`,
-                      width: `${Math.abs(highlightDraft.curX - highlightDraft.startX) * 100}%`,
-                      height: `${Math.abs(highlightDraft.curY - highlightDraft.startY) * 100}%`,
-                      backgroundColor: brushColor === '#6366f1' ? '#facc15' : brushColor,
-                      opacity: 0.35,
-                    }}
-                  />
-                )}
-
-                {/* Positioned items: highlight, text, signature, qr */}
-                {pageItems
-                  .filter((it) => it.type !== 'draw')
-                  .map((it) => {
-                    const isSelected = selectedItemId === it.id;
-                    return (
-                      <div
-                        key={it.id}
-                        onMouseDown={(e) => {
-                          if (activeTool !== 'select') return;
-                          e.stopPropagation();
-                          setSelectedItemId(it.id);
-                          pushHistory();
-                          const coords = getNormCoords(e);
-                          dragRef.current = {
-                            id: it.id,
-                            offsetX: coords.x - it.x,
-                            offsetY: coords.y - it.y,
-                          };
-                        }}
-                        className={`absolute group ${
-                          isSelected ? 'ring-2 ring-indigo-500 ring-offset-1' : 'hover:ring-1 hover:ring-indigo-400/60'
-                        } ${activeTool === 'select' ? 'cursor-move' : 'pointer-events-none'}`}
-                        style={{
-                          left: `${it.x * 100}%`,
-                          top: `${it.y * 100}%`,
-                          width: it.width ? `${it.width * 100}%` : undefined,
-                          height: it.height ? `${it.height * 100}%` : undefined,
-                          ...(it.type === 'highlight'
-                            ? {
-                                backgroundColor: it.color || '#facc15',
-                                opacity: it.opacity ?? 0.35,
-                              }
-                            : {}),
-                        }}
-                      >
-                        {it.type === 'text' && (
-                          <div
-                            contentEditable
-                            suppressContentEditableWarning
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onBlur={(e) => updateCanvasItem(it.id, { text: e.currentTarget.textContent || '' })}
-                            style={{
-                              color: it.color || '#0f172a',
-                              fontSize: `${(it.fontSize || 16) * (zoomLevel / 100)}px`,
-                              fontWeight: 700,
-                              lineHeight: 1.2,
-                            }}
-                            className="px-1 py-0.5 whitespace-pre outline-none bg-white/60 rounded"
-                          >
-                            {it.text}
-                          </div>
-                        )}
-                        {it.type === 'signature' && it.sigDataUrl && (
-                          <img src={it.sigDataUrl} alt="Signature" className="w-full h-full object-contain pointer-events-none" />
-                        )}
-                        {it.type === 'qr' && it.qrDataUrl && (
-                          <div className="bg-white p-1.5 rounded shadow border border-slate-200 flex flex-col items-center">
-                            <img src={it.qrDataUrl} alt="QR Stamp" className="w-full aspect-square object-contain pointer-events-none" />
-                            <span className="text-[8px] font-bold text-slate-700 mt-0.5 tracking-tight">SCAN PDF</span>
-                          </div>
-                        )}
-                        {isSelected && (
-                          <button
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={() => removeCanvasItem(it.id)}
-                            className="absolute -top-3 -right-3 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow hover:bg-red-500"
-                            title="Delete"
-                          >
-                            <X size={11} />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
-
-          {/* Bottom hint when placing signature / QR */}
-          {(activeTool === 'signature' || activeTool === 'qr' || activeTool === 'text' || activeTool === 'highlight' || activeTool === 'draw') && (
-            <div className="sticky bottom-3 mt-4 px-4 py-1.5 rounded-full bg-indigo-600 text-white text-xs font-semibold shadow-lg">
-              {activeTool === 'signature' && 'Click anywhere on the page to place your signature'}
-              {activeTool === 'qr' && 'Click anywhere on the page to stamp your QR code'}
-              {activeTool === 'text' && 'Click anywhere on the page to add editable text'}
-              {activeTool === 'highlight' && 'Click and drag across text to highlight'}
-              {activeTool === 'draw' && 'Click and drag to draw freehand annotations'}
+          {/* Floating tool helper pill */}
+          {activeTool !== 'select' && (
+            <div className="sticky bottom-2 px-4 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
+              <span className="capitalize">{activeTool} tool active</span>
+              <span className="opacity-50">•</span>
+              <button onClick={() => setActiveTool('select')} className="text-indigo-300 hover:text-white underline">
+                Done (Esc)
+              </button>
             </div>
           )}
         </div>
+
+        {/* RIGHT RAIL: CONTEXTUAL PROPERTIES INSPECTOR */}
+        {showRightRail && pdfDoc && (
+          <aside className="w-64 shrink-0 hidden lg:flex flex-col bg-white border-l border-slate-200 overflow-y-auto">
+            {selectedAnn ? (
+              <div className="p-4 space-y-5">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {selectedAnn.type} Properties
+                  </span>
+                  <button onClick={() => setSelectedId(null)} className="text-slate-400 hover:text-slate-700 p-1">
+                    <X size={14} />
+                  </button>
+                </div>
+
+                {/* Color */}
+                {selectedAnn.type !== 'signature' && selectedAnn.type !== 'image' && selectedAnn.type !== 'qr' && (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold text-slate-500">Color</label>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {EDITOR_COLOR_PRESETS.map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => updateAnnotation(selectedAnn.id, { color: c }, true)}
+                          className={`w-5 h-5 rounded-full border ${
+                            selectedAnn.color === c ? 'ring-2 ring-indigo-500 ring-offset-1 border-white' : 'border-slate-300'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={selectedAnn.color}
+                        onChange={(e) => updateAnnotation(selectedAnn.id, { color: e.target.value })}
+                        className="w-6 h-5 border-0 bg-transparent cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Text Controls */}
+                {selectedAnn.type === 'text' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-semibold text-slate-500">Font</label>
+                      <select
+                        value={selectedAnn.fontFamily || 'Helvetica'}
+                        onChange={(e) => updateAnnotation(selectedAnn.id, { fontFamily: e.target.value as FontFamilyOption }, true)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                      >
+                        <option value="Helvetica">Helvetica (Sans)</option>
+                        <option value="Times">Times (Serif)</option>
+                        <option value="Courier">Courier (Mono)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="font-semibold text-slate-500">Font Size</span>
+                        <span className="font-bold">{selectedAnn.fontSize || 14}pt</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={8}
+                        max={64}
+                        value={selectedAnn.fontSize || 14}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          setActiveFontSize(v);
+                          updateAnnotation(selectedAnn.id, { fontSize: v });
+                        }}
+                        className="w-full accent-indigo-600"
+                      />
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        onClick={() => updateAnnotation(selectedAnn.id, { isBold: !selectedAnn.isBold }, true)}
+                        className={`flex-1 py-1.5 rounded-lg border text-xs flex items-center justify-center ${
+                          selectedAnn.isBold ? 'bg-indigo-600 text-white border-indigo-600' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Bold size={13} />
+                      </button>
+                      <button
+                        onClick={() => updateAnnotation(selectedAnn.id, { isItalic: !selectedAnn.isItalic }, true)}
+                        className={`flex-1 py-1.5 rounded-lg border text-xs flex items-center justify-center ${
+                          selectedAnn.isItalic ? 'bg-indigo-600 text-white border-indigo-600' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Italic size={13} />
+                      </button>
+                      {([
+                        { id: 'left', icon: <AlignLeft size={13} /> },
+                        { id: 'center', icon: <AlignCenter size={13} /> },
+                        { id: 'right', icon: <AlignRight size={13} /> },
+                      ] as Array<{ id: TextAlignOption; icon: React.ReactNode }>).map((al) => (
+                        <button
+                          key={al.id}
+                          onClick={() => updateAnnotation(selectedAnn.id, { textAlign: al.id }, true)}
+                          className={`flex-1 py-1.5 rounded-lg border flex items-center justify-center ${
+                            (selectedAnn.textAlign || 'left') === al.id
+                              ? 'bg-indigo-50 text-indigo-600 border-indigo-300'
+                              : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {al.icon}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-semibold text-slate-500">Background Fill</label>
+                      <div className="flex gap-1.5">
+                        <button
+                          onClick={() => updateAnnotation(selectedAnn.id, { bgColor: 'transparent' }, true)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                            !selectedAnn.bgColor || selectedAnn.bgColor === 'transparent'
+                              ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                              : 'border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          None
+                        </button>
+                        <button
+                          onClick={() => updateAnnotation(selectedAnn.id, { bgColor: '#ffffff' }, true)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                            selectedAnn.bgColor === '#ffffff'
+                              ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                              : 'border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          White
+                        </button>
+                        <button
+                          onClick={() => updateAnnotation(selectedAnn.id, { bgColor: '#fef9c3' }, true)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                            selectedAnn.bgColor === '#fef9c3'
+                              ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                              : 'border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          Note
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Stamp Label edit */}
+                {selectedAnn.type === 'stamp' && (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold text-slate-500">Stamp Text</label>
+                    <input
+                      type="text"
+                      value={selectedAnn.label || ''}
+                      onChange={(e) => updateAnnotation(selectedAnn.id, { label: e.target.value.toUpperCase() })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold uppercase"
+                    />
+                  </div>
+                )}
+
+                {/* QR Caption */}
+                {selectedAnn.type === 'qr' && (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold text-slate-500">QR Caption</label>
+                    <input
+                      type="text"
+                      value={selectedAnn.caption || ''}
+                      onChange={(e) => updateAnnotation(selectedAnn.id, { caption: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                    />
+                  </div>
+                )}
+
+                {/* Stroke Width */}
+                {(selectedAnn.type === 'draw' || selectedAnn.type === 'rect' || selectedAnn.type === 'ellipse' || selectedAnn.type === 'line' || selectedAnn.type === 'arrow') && (
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="font-semibold text-slate-500">Stroke Width</span>
+                      <span className="font-bold">{selectedAnn.strokeWidth || 2.5}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={14}
+                      step={0.5}
+                      value={selectedAnn.strokeWidth || 2.5}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        setActiveStrokeWidth(v);
+                        updateAnnotation(selectedAnn.id, { strokeWidth: v });
+                      }}
+                      className="w-full accent-indigo-600"
+                    />
+                  </div>
+                )}
+
+                {/* Opacity */}
+                {selectedAnn.type !== 'whiteout' && (
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="font-semibold text-slate-500">Opacity</span>
+                      <span className="font-bold">{Math.round((selectedAnn.opacity ?? 1) * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={selectedAnn.opacity ?? 1}
+                      onChange={(e) => updateAnnotation(selectedAnn.id, { opacity: parseFloat(e.target.value) })}
+                      className="w-full accent-indigo-600"
+                    />
+                  </div>
+                )}
+
+                <div className="pt-3 border-t border-slate-200 flex gap-2">
+                  <button
+                    onClick={() => duplicateAnnotation(selectedAnn.id)}
+                    className="flex-1 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Copy size={12} /> Duplicate
+                  </button>
+                  <button
+                    onClick={() => deleteAnnotation(selectedAnn.id)}
+                    className="flex-1 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold flex items-center justify-center gap-1"
+                  >
+                    <Trash2 size={12} /> Delete
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 space-y-5">
+                <div className="pb-3 border-b border-slate-200">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <Layers size={13} className="text-indigo-600" /> Inspector &amp; Edits
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Select any annotation on a page to customize its font, color, stroke, or opacity.
+                  </p>
+                </div>
+
+                {/* Quick Tips */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[11px] text-slate-600">
+                  <div className="font-bold text-slate-800 flex items-center gap-1">
+                    <FileText size={12} className="text-indigo-600" /> Shortcuts
+                  </div>
+                  <div className="flex justify-between"><span>Select / Text</span><kbd className="font-mono text-[10px] bg-white px-1.5 rounded border">V / T</kbd></div>
+                  <div className="flex justify-between"><span>Highlight / Whiteout</span><kbd className="font-mono text-[10px] bg-white px-1.5 rounded border">H / W</kbd></div>
+                  <div className="flex justify-between"><span>Save to Workspace</span><kbd className="font-mono text-[10px] bg-white px-1.5 rounded border">⌘S</kbd></div>
+                  <div className="flex justify-between"><span>Undo / Delete</span><kbd className="font-mono text-[10px] bg-white px-1.5 rounded border">⌘Z / Del</kbd></div>
+                </div>
+
+                {/* Active Annotations List */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <span>Edits ({annotations.length})</span>
+                    {annotations.length > 0 && (
+                      <button
+                        onClick={() => {
+                          pushUndo();
+                          setAnnotations([]);
+                          setSelectedId(null);
+                        }}
+                        className="text-rose-500 hover:underline normal-case font-semibold"
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+                  {annotations.length === 0 ? (
+                    <div className="text-xs text-slate-400 py-6 text-center border border-dashed border-slate-200 rounded-xl">
+                      No annotations yet. Pick a tool above to start editing.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {annotations.map((ann) => {
+                        const pgIdx = pages.findIndex((p) => p.uid === ann.pageUid);
+                        return (
+                          <div
+                            key={ann.id}
+                            onClick={() => {
+                              setSelectedId(ann.id);
+                              if (pgIdx !== -1) scrollToPage(pgIdx);
+                            }}
+                            className="p-2 rounded-lg border border-slate-200 hover:border-indigo-300 bg-white cursor-pointer flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 capitalize truncate">
+                                {ann.type === 'text' ? ann.text || 'Text' : ann.type === 'stamp' ? ann.label : ann.type}
+                              </div>
+                              <div className="text-[10px] text-slate-400">Page {pgIdx + 1}</div>
+                            </div>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteAnnotation(ann.id);
+                              }}
+                              className="p-1 text-slate-400 hover:text-rose-500"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
       </div>
 
+      {/* Redesigned Light Signature Modal */}
       {showSignaturePad && (
         <SignaturePad
           onClose={() => setShowSignaturePad(false)}
           onSaved={(dataUrl) => {
             setPendingSignatureUrl(dataUrl);
             setActiveTool('signature');
-            toast.success('Signature ready', 'Click anywhere on the PDF to place it.');
+            toast.success('Signature ready', 'Click anywhere on a page to place your signature.');
           }}
         />
       )}
